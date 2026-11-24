@@ -9,6 +9,8 @@ La réconciliation hiérarchique corrige deux défauts des prévisions produites
 
 MinT et ses variantes montrent des gains réguliers avec ETS/ARIMA. Les TSFM changent la donne : ils sont plus précis en zero-shot, partagent une représentation commune entre séries, et certains (Moirai, Toto) sont multivariés. La question est de savoir si ces propriétés rendent la réconciliation superflue.
 
+L'état de l'art, la liste de lecture et le positionnement du projet sont dans [related_work.md](related_work.md).
+
 ## 2. Étapes
 
 ### Phase 1 — Infrastructure (semaines 1-2)
@@ -22,6 +24,7 @@ MinT et ses variantes montrent des gains réguliers avec ETS/ARIMA. Les TSFM cha
 
 ### Phase 3 — TSFM zero-shot (semaines 4-6)
 - [ ] Chronos-Bolt (small / base), TimesFM, Moirai, Lag-Llama
+- [ ] Chronos-2 en mode in-context (hiérarchie entière en une entrée multivariée) comme concurrent de la réconciliation a posteriori (voir [related_work.md §5](related_work.md#5-positionnement-de-notre-question))
 - [ ] Prévisions ponctuelles + quantiles / échantillons
 - [ ] Mesure de l'incohérence brute (H1)
 
