@@ -32,7 +32,7 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 .
 ├── configs/            # configs YAML des expériences (jeu de données × modèle × réconciliation)
 ├── data/               # données brutes et préparées (non versionnées)
-├── docs/               # plan de recherche, notes de lecture, bibliographie
+├── docs/               # plan de recherche, état de l'art (related_work.md), bibliographie
 ├── notebooks/          # explorations et figures
 ├── results/            # sorties des expériences (non versionnées)
 ├── scripts/            # points d'entrée CLI
@@ -72,7 +72,7 @@ python scripts/run_experiment.py --config configs/tourism_chronos.yaml
 - Das et al. (2024). *A decoder-only foundation model for time-series forecasting* (TimesFM).
 - Woo et al. (2024). *Unified training of universal time series forecasting transformers* (Moirai).
 
-Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé.
+Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé et [docs/related_work.md](docs/related_work.md) pour l'état de l'art, la liste de lecture et le positionnement du projet.
 
 ## Licence
 
