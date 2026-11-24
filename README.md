@@ -60,6 +60,7 @@ Lancer une expérience :
 
 ```powershell
 python scripts/run_experiment.py --config configs/tourism_chronos.yaml
+python scripts/run_experiment.py --config configs/tourism_chronos_rolling.yaml  # 4 origines
 ```
 
 ## Références clés

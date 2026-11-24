@@ -1,0 +1,25 @@
+# Phase 2 : évaluation à origines multiples sur TourismLarge.
+# 4 origines espacées de 12 mois (test sur 2013, 2014, 2015, 2016).
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 4
+origin_step: 12
+models:
+  - seasonal_naive
+  - ets
+  - chronos_bolt_small
+# auto : valeurs ajustées pour naïf et ETS, backtesting à un pas pour Chronos.
+# backtest : même protocole pour tous les modèles (ETS est alors réestimé à chaque pas,
+# soit n_resid ajustements par origine).
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42

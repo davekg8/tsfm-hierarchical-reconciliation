@@ -6,9 +6,13 @@ models:
   - ets
   - chronos_bolt_small
   - chronos_bolt_base
-model_kwargs:
-  chronos_bolt_small: {n_resid: 36}
-  chronos_bolt_base: {n_resid: 36}
+# Phase 1 : une seule origine (les 12 derniers mois).
+n_origins: 1
+# Résidus pour WLS-var et MinT. auto = valeurs ajustées si le modèle en a (naïf, ETS),
+# sinon backtesting glissant à un pas sur les n_resid derniers points (TSFM).
+residuals:
+  source: auto
+  n_resid: 36
 reconciliation:
   - none
   - bu

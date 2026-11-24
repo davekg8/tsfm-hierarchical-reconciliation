@@ -1,0 +1,138 @@
+"""Backtest residuals and the rolling-origin experiment loop, on a synthetic hierarchy."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_reconciliation import S
+
+from tsfm_hier import experiment
+from tsfm_hier.coherence import incoherence
+from tsfm_hier.forecasters import (
+    FORECASTERS,
+    BaseForecast,
+    backtest_residuals,
+    base_forecast,
+    seasonal_naive,
+)
+
+IDS = ["Total", "A", "B", "AA", "AB", "BA", "BB"]
+T = 60
+
+
+def synthetic_panel(seed=0):
+    rng = np.random.default_rng(seed)
+    t = np.arange(T)
+    bottom = 20 + 5 * np.sin(2 * np.pi * t / 12) + rng.gamma(4, 1, size=(4, T))
+    return S @ bottom
+
+
+def last_value(Y, h, fitted=True, **_):
+    """A zero-shot-like model: no fitted values."""
+    return BaseForecast(np.repeat(Y[:, -1:], h, axis=1))
+
+
+def test_backtest_matches_seasonal_naive_fitted_residuals():
+    Y = synthetic_panel()
+    fitted = seasonal_naive(Y, 1, season=12).resid
+    bt = backtest_residuals(seasonal_naive, Y, 24, season=12)
+    assert np.allclose(bt, fitted[:, -24:])
+
+
+def test_backtest_only_sees_the_past():
+    Y = synthetic_panel()
+    seen = []
+
+    def spy(Ytr, h, **kw):
+        seen.append(Ytr.shape[1])
+        return last_value(Ytr, h)
+
+    r = backtest_residuals(spy, Y, 10)
+    assert seen == list(range(T - 10, T))
+    assert np.allclose(r, Y[:, -10:] - Y[:, -11:-1])
+
+
+def test_base_forecast_sources():
+    Y = synthetic_panel()
+    base, used = base_forecast(last_value, Y, 6, n_resid=12)
+    assert used == "backtest" and base.resid.shape == (7, 12)
+    base, used = base_forecast(seasonal_naive, Y, 6, n_resid=12, season=12)
+    assert used == "fitted" and base.resid.shape == (7, T - 12)
+    base, used = base_forecast(seasonal_naive, Y, 6, "backtest", n_resid=12, season=12)
+    assert used == "backtest" and base.resid.shape == (7, 12)
+    with pytest.raises(ValueError):
+        base_forecast(last_value, Y, 6, "fitted")
+
+
+def test_origins():
+    assert experiment.origins(100, 12) == [88]
+    assert experiment.origins(100, 12, 3) == [88, 76, 64]
+    assert experiment.origins(100, 12, 3, step=1) == [88, 87, 86]
+    with pytest.raises(ValueError):
+        experiment.origins(50, 12, 4)
+
+
+def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
+    Y = synthetic_panel()
+    dates = pd.date_range("2000-01-01", periods=T, freq="MS")
+    Y_df = pd.DataFrame(
+        {"unique_id": np.repeat(IDS, T), "ds": np.tile(dates, len(IDS)), "y": Y.ravel()}
+    )
+    S_df = pd.DataFrame(S, index=IDS)
+    tags = {"Total": ["Total"], "Mid": ["A", "B"], "Bottom": ["AA", "AB", "BA", "BB"]}
+    monkeypatch.setattr(experiment, "load", lambda name, d: (Y_df, S_df, tags))
+
+    calls = []
+
+    def fake_tsfm(Ytr, h, dates=None, **kw):
+        assert len(dates) == Ytr.shape[1]
+        calls.append(Ytr.shape[1])
+        return last_value(Ytr, h)
+
+    monkeypatch.setitem(FORECASTERS, "fake_tsfm", fake_tsfm)
+    captured = []
+    real_reconcile = experiment.reconcile
+
+    def spy_reconcile(method, S_, base):
+        y = real_reconcile(method, S_, base)
+        captured.append((method, y))
+        return y
+
+    monkeypatch.setattr(experiment, "reconcile", spy_reconcile)
+
+    cfg = {
+        "dataset": "Synthetic",
+        "horizon": 6,
+        "season": 12,
+        "n_origins": 3,
+        "origin_step": 6,
+        "models": ["seasonal_naive", "fake_tsfm"],
+        "residuals": {"source": "auto", "n_resid": 12},
+        "reconciliation": ["none", "bu", "ols", "wls_struct", "wls_var", "mint_shrink"],
+    }
+    df = experiment.run(cfg, data_dir=str(tmp_path), out_dir=str(tmp_path))
+
+    cutoffs = [54, 48, 42]
+    # Base forecast at each cutoff, then one call per backtest origin, never beyond the cutoff.
+    expected = []
+    for c in cutoffs:
+        expected += [c] + list(range(c - 12, c))
+    assert calls == expected
+
+    assert set(df["origin"]) == {0, 1, 2}
+    assert len(df) == 2 * 3 * 6 * (len(tags) + 1)
+    assert df[["mase", "rmsse"]].notna().all().all()
+    for method, y in captured:
+        if method != "none":
+            assert np.allclose(incoherence(S, y), 0, atol=1e-8)
+
+    resid = pd.read_csv(tmp_path / "Synthetic" / "residuals.csv")
+    assert set(resid.loc[resid.model == "fake_tsfm", "resid_source"]) == {"backtest"}
+    assert set(resid.loc[resid.model == "seasonal_naive", "resid_source"]) == {"fitted"}
+
+    # Second run hits the cache: the model is not called again.
+    calls.clear()
+    experiment.run(cfg, data_dir=str(tmp_path), out_dir=str(tmp_path))
+    assert calls == []
+
+    rel = experiment.summary_table(df, "rmsse")
+    assert np.allclose(rel.xs("none", level="method"), 1.0)

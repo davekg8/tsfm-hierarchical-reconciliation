@@ -1,14 +1,23 @@
 """Base forecasters.
 
 Each forecaster takes a training panel Y (n, T) whose rows follow the order of the summing
-matrix, and returns a `BaseForecast`:
+matrix and returns a `BaseForecast`:
 
 - mean  : (n, h) point forecasts
-- resid : (n, k) one-step-ahead in-sample residuals, used by WLS-var and MinT
+- resid : (n, k) one-step-ahead in-sample residuals ("fitted" residuals), or None when the
+          model has no fitted values (foundation models used zero-shot)
 
-Statistical models give fitted values over the whole training span. Foundation models have
-no fitted values, so their residuals come from rolling one-step-ahead forecasts over the last
-`n_resid` training points (each forecast only sees the past).
+Signature: ``fn(Y, h, season=..., ids=..., dates=..., freq=..., fitted=True, **kwargs)``.
+With ``fitted=False`` a forecaster may skip computing its fitted residuals (used by the
+backtest, which only needs the mean).
+
+Residuals for WLS-var and MinT are built by `base_forecast`:
+
+- ``source="fitted"``   : the model's own in-sample residuals (ETS, ARIMA, seasonal naive)
+- ``source="backtest"`` : rolling one-step-ahead forecasts over the last ``n_resid`` training
+                          points, see `backtest_residuals`. Works for any model, and is the
+                          only option for zero-shot foundation models.
+- ``source="auto"``     : fitted when available, backtest otherwise.
 """
 
 from __future__ import annotations
@@ -22,15 +31,15 @@ import pandas as pd
 @dataclass
 class BaseForecast:
     mean: np.ndarray
-    resid: np.ndarray
+    resid: np.ndarray | None = None
 
 
-def seasonal_naive(Y: np.ndarray, h: int, season: int, **_) -> BaseForecast:
+def seasonal_naive(Y: np.ndarray, h: int, season: int, fitted: bool = True, **_) -> BaseForecast:
     T = Y.shape[1]
     last = Y[:, T - season :]
     reps = int(np.ceil(h / season))
     mean = np.tile(last, reps)[:, :h]
-    resid = Y[:, season:] - Y[:, :-season]
+    resid = Y[:, season:] - Y[:, :-season] if fitted else None
     return BaseForecast(mean, resid)
 
 
@@ -44,30 +53,36 @@ def _to_long(Y: np.ndarray, ids, dates) -> pd.DataFrame:
     )
 
 
-def _statsforecast(model, Y, h, ids, dates, freq) -> BaseForecast:
+def _statsforecast(model, Y, h, ids, dates, freq, fitted=True) -> BaseForecast:
     from statsforecast import StatsForecast
 
     sf = StatsForecast(models=[model], freq=freq, n_jobs=-1)
-    fc = sf.forecast(df=_to_long(Y, ids, dates), h=h, fitted=True)
-    fitted = sf.forecast_fitted_values()
+    fc = sf.forecast(df=_to_long(Y, ids, dates), h=h, fitted=fitted)
     col = repr(model)
     mean = fc.pivot(index="unique_id", columns="ds", values=col).loc[ids].to_numpy()
-    fit = fitted.pivot(index="unique_id", columns="ds", values=col).loc[ids].to_numpy()
+    if not fitted:
+        return BaseForecast(mean)
+    fit = (
+        sf.forecast_fitted_values()
+        .pivot(index="unique_id", columns="ds", values=col)
+        .loc[ids]
+        .to_numpy()
+    )
     resid = Y - fit
     resid = resid[:, ~np.isnan(resid).any(axis=0)]
     return BaseForecast(mean, resid)
 
 
-def ets(Y, h, season, ids, dates, freq, **_) -> BaseForecast:
+def ets(Y, h, season, ids, dates, freq, fitted=True, **_) -> BaseForecast:
     from statsforecast.models import AutoETS
 
-    return _statsforecast(AutoETS(season_length=season), Y, h, ids, dates, freq)
+    return _statsforecast(AutoETS(season_length=season), Y, h, ids, dates, freq, fitted)
 
 
-def arima(Y, h, season, ids, dates, freq, **_) -> BaseForecast:
+def arima(Y, h, season, ids, dates, freq, fitted=True, **_) -> BaseForecast:
     from statsforecast.models import AutoARIMA
 
-    return _statsforecast(AutoARIMA(season_length=season), Y, h, ids, dates, freq)
+    return _statsforecast(AutoARIMA(season_length=season), Y, h, ids, dates, freq, fitted)
 
 
 _CHRONOS_CACHE: dict[str, object] = {}
@@ -100,20 +115,12 @@ def chronos(
     Y: np.ndarray,
     h: int,
     model_id: str = "amazon/chronos-bolt-base",
-    n_resid: int = 36,
     batch_size: int = 256,
     **_,
 ) -> BaseForecast:
+    """Zero-shot Chronos(-Bolt). No fitted values: residuals come from `backtest_residuals`."""
     pipe = _chronos_pipeline(model_id)
-    n, T = Y.shape
-    mean = _chronos_mean(pipe, list(Y), h, batch_size)
-
-    origins = range(T - n_resid, T)
-    contexts = [Y[i, :t] for t in origins for i in range(n)]
-    one_step = _chronos_mean(pipe, contexts, 1, batch_size)[:, 0]
-    one_step = one_step.reshape(len(origins), n).T
-    resid = Y[:, T - n_resid :] - one_step
-    return BaseForecast(mean, resid)
+    return BaseForecast(_chronos_mean(pipe, list(Y), h, batch_size))
 
 
 FORECASTERS = {
@@ -123,3 +130,43 @@ FORECASTERS = {
     "chronos_bolt_small": lambda *a, **k: chronos(*a, model_id="amazon/chronos-bolt-small", **k),
     "chronos_bolt_base": lambda *a, **k: chronos(*a, model_id="amazon/chronos-bolt-base", **k),
 }
+
+RESID_SOURCES = ("auto", "fitted", "backtest")
+
+
+def backtest_residuals(fn, Y: np.ndarray, n_resid: int, dates=None, **kwargs) -> np.ndarray:
+    """Rolling one-step-ahead residuals over the last `n_resid` points of the panel Y (n, T).
+
+    For each origin t in T-n_resid .. T-1 the model forecasts y_t from Y[:, :t] only, so no
+    residual uses information from its own target or later. Returns (n, n_resid) with
+    column j = y_{T-n_resid+j} - forecast. The model is called once per origin (all series
+    in one batch); statistical models are refitted at every origin.
+    """
+    n, T = Y.shape
+    if not 0 < n_resid < T:
+        raise ValueError(
+            f"n_resid must be in [1, {T - 1}] for a panel of length {T}, got {n_resid}"
+        )
+    preds = np.empty((n, n_resid))
+    for j, t in enumerate(range(T - n_resid, T)):
+        d = None if dates is None else dates[:t]
+        preds[:, j] = fn(Y[:, :t], 1, dates=d, fitted=False, **kwargs).mean[:, 0]
+    return Y[:, T - n_resid :] - preds
+
+
+def base_forecast(
+    fn, Y: np.ndarray, h: int, resid_source: str = "auto", n_resid: int = 36, dates=None, **kwargs
+) -> tuple[BaseForecast, str]:
+    """Base forecasts and residuals for one training panel.
+
+    Returns the forecast and the residual source actually used ("fitted" or "backtest").
+    """
+    if resid_source not in RESID_SOURCES:
+        raise ValueError(f"resid_source must be one of {RESID_SOURCES}, got {resid_source!r}")
+    base = fn(Y, h, dates=dates, fitted=resid_source != "backtest", **kwargs)
+    if resid_source == "fitted" and base.resid is None:
+        raise ValueError("this model has no fitted values; use resid_source='backtest' or 'auto'")
+    if resid_source == "backtest" or base.resid is None:
+        base.resid = backtest_residuals(fn, Y, n_resid, dates=dates, **kwargs)
+        return base, "backtest"
+    return base, "fitted"
