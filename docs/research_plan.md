@@ -14,9 +14,28 @@ L'état de l'art, la liste de lecture et le positionnement du projet sont dans [
 ## 2. Étapes
 
 ### Phase 1 — Infrastructure (semaines 1-2)
-- [ ] Chargeurs pour Tourism, Labour, Traffic, M5, Wiki2 → (`Y_df`, `S`, `tags`)
-- [ ] Implémentation de référence BU / OLS / WLS / MinT-shrink + tests contre `hierarchicalforecast`
-- [ ] Métriques par niveau (MASE, RMSSE, CRPS) et mesure d'incohérence
+- [x] Chargeurs Tourism (Small/Large), Labour, Traffic, Wiki2 → (`Y_df`, `S`, `tags`) via `datasetsforecast`
+- [ ] Chargeur M5 (hiérarchie groupée à construire soi-même)
+- [x] Implémentation de référence BU / OLS / WLS / MinT-shrink, testée contre `hierarchicalforecast` 1.5
+- [x] Métriques par niveau (MASE, RMSSE) et mesure d'incohérence des prévisions de base
+- [x] Boucle d'expérience (`src/tsfm_hier/experiment.py`) avec cache des prévisions de base
+- [ ] CRPS par niveau (attend les prévisions probabilistes, phase 4)
+
+#### Choix méthodologiques de la phase 1
+
+- **Covariance MinT.** Par défaut, on suit Wickramasuriya et al. (2019) et le package R `hts` :
+  résidus **non centrés** (W = e e′ / T) et λ selon `shrink.estim`. `hierarchicalforecast`
+  centre les résidus (`np.cov`) et applique le λ original de Schäfer–Strimmer ; l'option
+  `mint_shrink(..., centred=True)` le reproduit exactement (test
+  `tests/test_against_hierarchicalforecast.py`). L'écart sur les prévisions réconciliées est
+  d'environ 1 % : à garder en tête quand on compare avec des résultats publiés.
+- **Résidus des TSFM.** Un modèle de fondation n'a pas de valeurs ajustées. Ses résidus sont
+  donc des prévisions à un pas, glissantes, sur les `n_resid` derniers points d'entraînement
+  (36 par défaut), chacune ne voyant que le passé. Les modèles statistiques utilisent leurs
+  valeurs ajustées sur toute la période. Cette asymétrie (36 contre ~200 résidus) est
+  une variable à étudier en phase 5.
+- **Évaluation.** Pour l'instant, une seule origine de prévision (les 12 derniers mois).
+  Une évaluation à origines multiples est nécessaire avant de conclure (phase 2).
 
 ### Phase 2 — Bases statistiques (semaine 3)
 - [ ] ETS, ARIMA, naive saisonnier sur toutes les hiérarchies

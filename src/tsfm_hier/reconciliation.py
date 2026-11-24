@@ -37,30 +37,50 @@ def wls_struct(S: np.ndarray, y_hat: np.ndarray) -> np.ndarray:
 
 
 def wls_var(S: np.ndarray, y_hat: np.ndarray, resid: np.ndarray) -> np.ndarray:
-    """WLS with weights equal to in-sample residual variances."""
-    return S @ _projection(S, np.diag(np.nanvar(resid, axis=1))) @ y_hat
+    """WLS with weights equal to the in-sample mean squared residuals (uncentred, as in MinT)."""
+    return S @ _projection(S, np.diag(np.nanmean(resid**2, axis=1))) @ y_hat
 
 
-def shrinkage_covariance(resid: np.ndarray) -> np.ndarray:
-    """Schäfer–Strimmer shrinkage of the residual covariance toward its diagonal."""
-    r = resid - np.nanmean(resid, axis=1, keepdims=True)
-    T = r.shape[1]
-    W = (r @ r.T) / T
-    sd = np.sqrt(np.diag(W))
+def shrinkage_covariance(resid: np.ndarray, centred: bool = False) -> np.ndarray:
+    """Schäfer–Strimmer shrinkage of the residual covariance toward its diagonal.
+
+    centred=False (default): as in Wickramasuriya et al. (2019) and `shrink.estim` from the
+    R package `hts`, residuals are not centred, W = e e' / T.
+    centred=True: centred sample covariance (ddof=1) and the original Schäfer–Strimmer
+    lambda, which is what Nixtla's `hierarchicalforecast` computes.
+    """
+    if centred:
+        T = resid.shape[1]
+        cov = np.cov(resid)
+        xs = (resid - resid.mean(axis=1, keepdims=True)) / resid.std(axis=1, keepdims=True)
+        w = xs[:, None, :] * xs[None, :, :]
+        wbar = w.mean(axis=2)
+        var_r = T / (T - 1) ** 3 * ((w - wbar[..., None]) ** 2).sum(axis=2)
+        r = wbar * T / (T - 1)
+        off = ~np.eye(len(cov), dtype=bool)
+        lam = float(np.clip(var_r[off].sum() / max((r[off] ** 2).sum(), 1e-12), 0.0, 1.0))
+        return lam * np.diag(np.diag(cov)) + (1 - lam) * cov
+
+    x = resid.T  # (T, n)
+    T = x.shape[0]
+    covm = (x.T @ x) / T
+    tar = np.diag(np.diag(covm))
+    sd = np.sqrt(np.diag(covm))
     sd[sd == 0] = 1.0
-    z = r / sd[:, None]
-    corr = (z @ z.T) / T
-    # Variance of the sample correlations
-    zz = z[:, None, :] * z[None, :, :]
-    var_corr = T / (T - 1) ** 3 * ((zz - corr[:, :, None]) ** 2).sum(axis=2)
-    off = ~np.eye(len(corr), dtype=bool)
-    lam = var_corr[off].sum() / max((corr[off] ** 2).sum(), 1e-12)
-    lam = float(np.clip(lam, 0.0, 1.0))
-    return lam * np.diag(np.diag(W)) + (1 - lam) * W
+    xs = x / sd
+    corm = np.corrcoef(xs, rowvar=False)
+    xs2 = xs**2
+    v = (xs2.T @ xs2 - (xs.T @ xs) ** 2 / T) / (T * (T - 1))
+    np.fill_diagonal(v, 0.0)
+    d = (corm - np.eye(len(corm))) ** 2
+    lam = float(np.clip(v.sum() / max(d.sum(), 1e-12), 0.0, 1.0))
+    return lam * tar + (1 - lam) * covm
 
 
-def mint_shrink(S: np.ndarray, y_hat: np.ndarray, resid: np.ndarray) -> np.ndarray:
-    return S @ _projection(S, shrinkage_covariance(resid)) @ y_hat
+def mint_shrink(
+    S: np.ndarray, y_hat: np.ndarray, resid: np.ndarray, centred: bool = False
+) -> np.ndarray:
+    return S @ _projection(S, shrinkage_covariance(resid, centred=centred)) @ y_hat
 
 
 METHODS = {
