@@ -4,7 +4,11 @@ season: 12
 models:
   - seasonal_naive
   - ets
+  - chronos_bolt_small
   - chronos_bolt_base
+model_kwargs:
+  chronos_bolt_small: {n_resid: 36}
+  chronos_bolt_base: {n_resid: 36}
 reconciliation:
   - none
   - bu
@@ -12,5 +16,4 @@ reconciliation:
   - wls_struct
   - wls_var
   - mint_shrink
-metrics: [mase, rmsse, crps]
 seed: 42
