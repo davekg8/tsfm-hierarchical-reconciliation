@@ -17,10 +17,12 @@ models:
   - chronos_bolt_small
   - chronos2_univariate
   - chronos2_in_context
-model_kwargs:
-  chronos_bolt_small: {n_resid: 36}
-  chronos2_univariate: {n_resid: 36}
-  chronos2_in_context: {n_resid: 36}
+n_origins: 1
+# Résidus : valeurs ajustées pour naïf et ETS, backtesting glissant à un pas pour les TSFM
+# (en mode in-context, chaque prévision à un pas reçoit toute la hiérarchie).
+residuals:
+  source: auto
+  n_resid: 36
 reconciliation:
   - none
   - bu

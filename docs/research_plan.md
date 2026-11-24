@@ -26,6 +26,8 @@ L'état de l'art, la liste de lecture et le positionnement du projet sont dans [
 - [x] Implémentation de référence BU / OLS / WLS / MinT-shrink, testée contre `hierarchicalforecast` 1.5
 - [x] Métriques par niveau (MASE, RMSSE) et mesure d'incohérence des prévisions de base
 - [x] Boucle d'expérience (`src/tsfm_hier/experiment.py`) avec cache des prévisions de base
+- [x] Résidus par backtesting glissant à un pas, pour tout modèle (`backtest_residuals`)
+- [x] Évaluation à origines multiples (`n_origins`, `origin_step`)
 - [ ] CRPS par niveau (attend les prévisions probabilistes, phase 4)
 
 #### Choix méthodologiques de la phase 1
@@ -36,13 +38,68 @@ L'état de l'art, la liste de lecture et le positionnement du projet sont dans [
   `mint_shrink(..., centred=True)` le reproduit exactement (test
   `tests/test_against_hierarchicalforecast.py`). L'écart sur les prévisions réconciliées est
   d'environ 1 % : à garder en tête quand on compare avec des résultats publiés.
-- **Résidus des TSFM.** Un modèle de fondation n'a pas de valeurs ajustées. Ses résidus sont
-  donc des prévisions à un pas, glissantes, sur les `n_resid` derniers points d'entraînement
-  (36 par défaut), chacune ne voyant que le passé. Les modèles statistiques utilisent leurs
-  valeurs ajustées sur toute la période. Cette asymétrie (36 contre ~200 résidus) est
-  une variable à étudier en phase 5.
-- **Évaluation.** Pour l'instant, une seule origine de prévision (les 12 derniers mois).
-  Une évaluation à origines multiples est nécessaire avant de conclure (phase 2).
+- **Résidus des TSFM (backtesting glissant à un pas).** Voir la section suivante.
+- **Évaluation.** Une seule origine de prévision en phase 1 (les 12 derniers mois).
+  La boucle gère maintenant plusieurs origines (`n_origins`), voir ci-dessous.
+
+#### Résidus pour WLS-var et MinT : backtesting glissant à un pas
+
+WLS-var et MinT ont besoin des erreurs de prévision à un pas de chaque série pour estimer W.
+Un modèle statistique les fournit par ses valeurs ajustées. Un TSFM en zero-shot n'a ni
+paramètres estimés ni valeurs ajustées : on reconstruit ses erreurs par **backtesting**.
+
+Pour une origine de prévision dont l'échantillon d'entraînement couvre les instants
+1 … T, et pour chaque t de T − `n_resid` à T − 1, le modèle prévoit y_{t+1} à partir de
+y_1 … y_t seulement. Le résidu est e_{t+1} = y_{t+1} − ŷ_{t+1|t}. On obtient une matrice
+(n séries × `n_resid`) qui sert à W, exactement comme des résidus ajustés.
+
+Pourquoi ce choix :
+
+- **C'est la définition même des résidus attendus par MinT** (Wickramasuriya et al., 2019) :
+  des erreurs de prévision à un pas. Pour ETS, les valeurs ajustées en sont une
+  approximation (paramètres estimés sur toute la période) ; pour un TSFM, le backtesting
+  donne de vraies prévisions hors échantillon.
+- **Pas de fuite de données** : chaque prévision ne voit que le passé, et toutes les
+  prévisions de backtesting d'une origine sont antérieures à la fenêtre de test de cette
+  origine (vérifié par `tests/test_backtest.py`).
+- **Applicable à tout modèle** : `backtest_residuals` ne demande qu'une fonction de
+  prévision. TimesFM, Moirai, etc. en bénéficieront sans code spécifique.
+- **À un pas plutôt qu'à h pas** : c'est ce que suppose la théorie de MinT (W_h ∝ W_1) et
+  ce que font `hts` et `hierarchicalforecast`. Des résidus à h pas seraient plus fidèles à
+  l'horizon évalué mais beaucoup plus bruités sur 36 points.
+
+Coût : `n_resid` appels du modèle par origine, chacun sur toutes les séries en un lot
+(36 appels de 555 séries pour TourismLarge). C'est le même volume de calcul que la phase 1,
+qui utilisait déjà ce backtesting pour Chronos.
+
+Réglage dans la config :
+
+```yaml
+residuals:
+  source: auto      # auto | fitted | backtest
+  n_resid: 36
+```
+
+- `auto` (défaut) : valeurs ajustées si le modèle en a (naïf saisonnier, ETS, ARIMA),
+  backtesting sinon (TSFM). C'est le protocole de la phase 1.
+- `backtest` : même protocole pour tous les modèles. ETS est alors réestimé à chaque pas
+  (`n_resid` ajustements par origine, nettement plus lent). Utile pour lever l'asymétrie
+  « 36 résidus hors échantillon pour Chronos contre ~200 résidus ajustés pour ETS »,
+  à étudier en phase 5 avec la sensibilité à `n_resid`.
+- `fitted` : erreur si le modèle n'a pas de valeurs ajustées.
+
+Le fichier `results/<jeu>/residuals.csv` indique, pour chaque modèle et chaque origine,
+la source des résidus et leur nombre.
+
+#### Évaluation à origines multiples
+
+`n_origins` et `origin_step` (par défaut égal à l'horizon) définissent des origines
+glissantes : l'origine k s'arrête à T − h − k × `origin_step`. Pour chaque origine,
+prévisions de base, résidus de backtesting et échelles MASE/RMSSE sont recalculés sur le
+seul passé de cette origine. Les métriques sont enregistrées par origine
+(`accuracy_by_level.csv`, colonne `origin`) puis moyennées pour les tableaux. La config
+[`configs/tourism_chronos_rolling.yaml`](../configs/tourism_chronos_rolling.yaml) utilise
+4 origines annuelles (tests sur 2013 à 2016).
 
 #### Protocole Chronos-2 in-context
 
