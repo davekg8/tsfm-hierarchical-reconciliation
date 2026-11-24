@@ -1,0 +1,16 @@
+dataset: TourismLarge
+horizon: 12
+season: 12
+models:
+  - seasonal_naive
+  - ets
+  - chronos_bolt_base
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+metrics: [mase, rmsse, crps]
+seed: 42

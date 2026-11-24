@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+
+# Données et résultats (trop volumineux)
+data/*
+!data/.gitkeep
+results/*
+!results/.gitkeep
+
+# Poids de modèles
+*.ckpt
+*.safetensors
+*.pt
