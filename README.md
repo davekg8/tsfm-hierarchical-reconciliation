@@ -49,7 +49,7 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 
 ## Démarrage
 
-Python 3.10 à 3.12 (pandas et statsforecast n'ont pas encore de wheels pour les versions plus récentes). Avec [uv](https://docs.astral.sh/uv/) :
+Python 3.10 ou plus récent (testé en 3.12 en local et en 3.13 sur Colab ; l'extra `[tsfm]` complet, avec TimesFM et uni2ts, peut exiger une version plus ancienne). Avec [uv](https://docs.astral.sh/uv/) :
 
 ```powershell
 uv venv --python 3.12 .venv
