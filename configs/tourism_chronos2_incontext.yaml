@@ -1,0 +1,31 @@
+# Chronos-2 in-context vs a posteriori reconciliation on TourismLarge.
+#
+# chronos2_in_context : the 555 series (all levels) go into Chronos-2 as one multivariate input;
+#                       group attention shares information across the whole hierarchy.
+# chronos2_univariate : same model, series by series (ablation: what does the context add?).
+# chronos_bolt_small  : best univariate TSFM of phase 1, kept as the a posteriori reference.
+#
+# Every model is then reconciled by every method, so we can answer both
+#   1. does in-context beat Chronos + MinT?  and
+#   2. does reconciliation still add anything on top of in-context?
+dataset: TourismLarge
+horizon: 12
+season: 12
+models:
+  - seasonal_naive
+  - ets
+  - chronos_bolt_small
+  - chronos2_univariate
+  - chronos2_in_context
+model_kwargs:
+  chronos_bolt_small: {n_resid: 36}
+  chronos2_univariate: {n_resid: 36}
+  chronos2_in_context: {n_resid: 36}
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42

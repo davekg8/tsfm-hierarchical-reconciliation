@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 tsfm = [
     "torch>=2.2",
-    "chronos-forecasting>=1.4",
+    "chronos-forecasting>=2.0",
     "timesfm>=1.2",
     "uni2ts>=1.2",
 ]
