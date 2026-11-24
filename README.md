@@ -20,6 +20,7 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 | Jeux de données | Tourism (Australian), Labour, Traffic, M5 (Walmart), Wiki2 |
 | Modèles de base | Naive saisonnier, ETS, ARIMA (statsforecast) |
 | TSFM (zero-shot) | Chronos-Bolt, TimesFM, Moirai, Lag-Llama (+ fine-tuning léger en option) |
+| Concurrent in-context | Chronos-2, hiérarchie entière en une entrée multivariée (attention de groupe) |
 | Réconciliation | Aucune, Bottom-Up, Top-Down, OLS, WLS (struct / var), MinT (shrink), ERM |
 | Métriques ponctuelles | MASE, RMSSE, sMAPE par niveau ; score relatif vs base |
 | Métriques probabilistes | CRPS, scaled CRPS, couverture des intervalles 80 % / 95 % |

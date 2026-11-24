@@ -136,3 +136,39 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
 
     rel = experiment.summary_table(df, "rmsse")
     assert np.allclose(rel.xs("none", level="method"), 1.0)
+
+
+def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
+    """Each one-step backtest forecast of Chronos-2 in context gets one (n, t) input."""
+    from tsfm_hier import forecasters
+
+    class FakeTensor:
+        def __init__(self, a):
+            self.a = a
+
+        def reshape(self, *s):
+            return FakeTensor(self.a.reshape(*s))
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.a
+
+    shapes = []
+
+    class FakePipe:
+        def predict_quantiles(self, inputs, prediction_length, quantile_levels, batch_size):
+            shapes.append([np.shape(x) for x in inputs])
+            means = [
+                FakeTensor(np.repeat(np.atleast_2d(x)[:, -1:], prediction_length, axis=1))
+                for x in inputs
+            ]
+            return None, means
+
+    monkeypatch.setattr(forecasters, "_chronos_pipeline", lambda model_id: FakePipe())
+    Y = synthetic_panel()
+    base, used = base_forecast(FORECASTERS["chronos2_in_context"], Y, 6, n_resid=5)
+    assert used == "backtest"
+    assert shapes == [[(7, T)]] + [[(7, t)] for t in range(T - 5, T)]
+    assert np.allclose(base.resid, Y[:, -5:] - Y[:, -6:-1])

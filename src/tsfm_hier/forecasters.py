@@ -18,6 +18,13 @@ Residuals for WLS-var and MinT are built by `base_forecast`:
                           points, see `backtest_residuals`. Works for any model, and is the
                           only option for zero-shot foundation models.
 - ``source="auto"``     : fitted when available, backtest otherwise.
+
+Chronos-2 runs in two modes:
+
+- ``univariate``: each series is forecast on its own, like Chronos-Bolt (ablation);
+- ``in_context``: the whole hierarchy (all n series, every level) is passed as a single
+  multivariate input, so group attention lets every series see all the others. This is the
+  "in-context" route to coherence that the project compares with a posteriori reconciliation.
 """
 
 from __future__ import annotations
@@ -123,12 +130,46 @@ def chronos(
     return BaseForecast(_chronos_mean(pipe, list(Y), h, batch_size))
 
 
+def _chronos2_mean(pipe, inputs: list[np.ndarray], h: int, batch_size: int) -> np.ndarray:
+    """Median forecasts, stacked to (n_series, h) whatever the number of variates per input."""
+    _, mean = pipe.predict_quantiles(
+        inputs, prediction_length=h, quantile_levels=[0.5], batch_size=batch_size
+    )
+    return np.concatenate([m.reshape(-1, h).cpu().numpy() for m in mean], axis=0)
+
+
+def chronos2(
+    Y: np.ndarray,
+    h: int,
+    model_id: str = "amazon/chronos-2",
+    mode: str = "in_context",
+    batch_size: int = 256,
+    **_,
+) -> BaseForecast:
+    """Chronos-2 base forecasts.
+
+    In ``in_context`` mode each call gets one input of shape (n, t): the rows of Y in the order
+    of S, so Chronos-2 forecasts the whole hierarchy jointly. The model never sees S itself, so
+    the forecasts are not coherent by construction; we measure how close they get. No fitted
+    values: `backtest_residuals` calls this function once per origin, so in ``in_context`` mode
+    the one-step residuals are also computed in context (one (n, t) input per origin).
+    """
+    if mode not in ("in_context", "univariate"):
+        raise ValueError(f"unknown Chronos-2 mode: {mode!r}")
+    pipe = _chronos_pipeline(model_id)
+    if mode == "in_context":
+        return BaseForecast(_chronos2_mean(pipe, [Y], h, max(batch_size, Y.shape[0])))
+    return BaseForecast(_chronos2_mean(pipe, list(Y), h, batch_size))
+
+
 FORECASTERS = {
     "seasonal_naive": seasonal_naive,
     "ets": ets,
     "arima": arima,
     "chronos_bolt_small": lambda *a, **k: chronos(*a, model_id="amazon/chronos-bolt-small", **k),
     "chronos_bolt_base": lambda *a, **k: chronos(*a, model_id="amazon/chronos-bolt-base", **k),
+    "chronos2_in_context": lambda *a, **k: chronos2(*a, mode="in_context", **k),
+    "chronos2_univariate": lambda *a, **k: chronos2(*a, mode="univariate", **k),
 }
 
 RESID_SOURCES = ("auto", "fitted", "backtest")
