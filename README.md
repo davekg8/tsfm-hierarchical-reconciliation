@@ -1,5 +1,7 @@
 # Les modèles de fondation pour séries temporelles ont-ils encore besoin de réconciliation hiérarchique ?
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/davekg8/tsfm-hierarchical-reconciliation/blob/main/notebooks/colab_run.ipynb)
+
 Projet de recherche qui évalue si les **modèles de fondation pour séries temporelles** (TSFM : Chronos, TimesFM, Moirai, Lag-Llama, TimeGPT, Toto…) produisent des prévisions **cohérentes** sur des hiérarchies (pays → région → magasin, total → catégorie → produit), et si les méthodes de **réconciliation hiérarchique** classiques (Bottom-Up, Top-Down, OLS, WLS, MinT) apportent encore un gain une fois ces modèles utilisés en zero-shot.
 
 ## Question de recherche
@@ -34,7 +36,7 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 ├── configs/            # configs YAML des expériences (jeu de données × modèle × réconciliation)
 ├── data/               # données brutes et préparées (non versionnées)
 ├── docs/               # plan de recherche, état de l'art (related_work.md), bibliographie
-├── notebooks/          # explorations et figures
+├── notebooks/          # explorations, figures, colab_run.ipynb (expériences sur GPU Colab)
 ├── results/            # sorties des expériences (non versionnées)
 ├── scripts/            # points d'entrée CLI
 ├── src/tsfm_hier/      # code du projet
@@ -63,6 +65,8 @@ Lancer une expérience :
 python scripts/run_experiment.py --config configs/tourism_chronos.yaml
 python scripts/run_experiment.py --config configs/tourism_chronos_rolling.yaml  # 4 origines
 ```
+
+Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipynb) (badge « Open in Colab » ci-dessus) lance les configs Chronos-2 in-context et à origines glissantes sur un GPU Colab, avec données, cache et résultats sur Google Drive.
 
 ## Références clés
 
