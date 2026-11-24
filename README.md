@@ -46,12 +46,14 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 
 ## Démarrage
 
+Python 3.10 à 3.12 (pandas et statsforecast n'ont pas encore de wheels pour les versions plus récentes). Avec [uv](https://docs.astral.sh/uv/) :
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-pip install -e ".[tsfm]"   # modèles de fondation (lourd : torch, etc.)
-pytest
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
+uv pip install --python .venv\Scripts\python.exe torch --index-url https://download.pytorch.org/whl/cu126
+uv pip install --python .venv\Scripts\python.exe -e ".[tsfm]"
+.venv\Scripts\python -m pytest
 ```
 
 Lancer une expérience :
