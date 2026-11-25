@@ -1,34 +1,37 @@
 # Résultats TourismLarge : Chronos-2 in-context contre réconciliation a posteriori
 
-Analyse des deux campagnes lancées sur Colab (GPU T4) le 24/11/2026 :
+Analyse de trois campagnes : deux lancées sur Colab (GPU T4) le 24/11/2026, une troisième
+(Chronos-2 sur 4 origines) le 25/11/2026 sur CPU, faute de GPU Colab disponible. Les
+chiffres CPU et GPU sont identiques sur les origines communes.
 
 | Campagne | Config | Modèles | Origines |
 |---|---|---|---|
 | In-context | [`tourism_chronos2_incontext.yaml`](../../../configs/tourism_chronos2_incontext.yaml) | naïf saisonnier, ETS, Chronos-Bolt small, Chronos-2 série par série, Chronos-2 in-context | 1 (test 2016) |
 | Glissante | [`tourism_chronos_rolling.yaml`](../../../configs/tourism_chronos_rolling.yaml) | naïf saisonnier, ETS, Chronos-Bolt small | 4 (tests 2013 à 2016) |
+| Chronos-2 glissante | [`tourism_chronos2_rolling.yaml`](../../../configs/tourism_chronos2_rolling.yaml) | les 5 modèles | 4 (tests 2013 à 2016) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
 Les CSV bruts sont dans [`data/`](data/). L'origine 2016 de la campagne glissante est
 identique, au chiffre près, à la campagne in-context (même cache).
 
-> **Limite principale.** Chronos-2 n'a tourné que sur **une seule origine** (2016). La
-> campagne glissante montre que les effets de la réconciliation changent de signe d'une
-> année à l'autre (figure 3) : toute conclusion sur Chronos-2 reste donc provisoire tant
-> qu'il n'est pas passé sur les 4 origines.
+> Les sections 1 et 2 portent sur l'origine 2016 seule. La **section 1 bis** reprend la
+> question centrale sur les 4 origines et nuance fortement la section 1.
 
 > **CRPS absent.** Le pipeline n'enregistre que des prévisions ponctuelles (MASE, RMSSE).
 > H4 (probabiliste) n'est pas encore testable.
 
 ## En bref
 
-1. **Chronos-2 in-context sans réconciliation est le meilleur en MASE à presque tous les
-   niveaux** (global 0,839 contre 0,872 pour Chronos-2 série par série + MinT et 0,893 pour
-   Chronos-Bolt + MinT). En RMSSE, il gagne en haut de la hiérarchie mais **perd au bas**,
-   où MinT reste meilleur (0,758 contre 0,737).
-2. **La réconciliation ajoute encore un peu par-dessus l'in-context, en RMSSE seulement** :
-   in-context + MinT donne le meilleur RMSSE global de toute l'expérience (0,749, −2,5 %)
-   mais dégrade le MASE (+2,7 %) et surtout le total (+10 % en MASE).
+1. **Sur 4 origines, Chronos-2 in-context ne bat plus Chronos-2 série par série + MinT en
+   moyenne** (MASE global 0,846 contre 0,846, RMSSE 0,789 contre 0,769). Sur 3 années
+   de test sur 4, l'in-context sans réconciliation a le meilleur MASE et l'in-context + MinT
+   le meilleur RMSSE. En 2014, il s'effondre : un **pic isolé** (×10, décembre 2013, dernier
+   point observé) sur deux séries « autres motifs » de l'État D est **amplifié par
+   l'in-context** (MASE 25 contre 9 en série par série sur ces séries).
+2. **La réconciliation ajoute encore quelque chose par-dessus l'in-context, en RMSSE
+   seulement** : MinT améliore le RMSSE global aux 4 origines (−0,9 à −3,8 %), mais pas le
+   MASE (+2,7 %, +0,6 %, −4,7 %, +4,5 %) et dégrade souvent le total.
 3. **L'in-context ne rend pas les prévisions cohérentes** : 12 à 20 % d'écart relatif selon
    le niveau, comme Chronos-2 série par série, et **2 à 3 fois plus que ETS**.
 4. **Le paradoxe « MinT améliore le RMSSE mais dégrade le MASE » vient surtout du fait que
@@ -36,6 +39,44 @@ identique, au chiffre près, à la campagne in-context (même cache).
    droite, la somme des médianes sous-estime le total de 12 à 17 %. MinT corrige ce biais
    vers le haut : bon pour l'erreur quadratique, mauvais pour l'erreur absolue (dont la
    médiane est justement l'optimum). Vérifié en refaisant tourner Chronos-Bolt (section 4).
+
+## 1 bis. Chronos-2 sur 4 origines (tests 2013 à 2016)
+
+![Chronos-2 sur 4 origines](figures/fig5_chronos2_origines.png)
+
+**Global (555 séries), par année de test**
+
+| Modèle + méthode | MASE 2016 | 2015 | 2014 | 2013 | **Moy. 4** | Moy. sans 2014 | RMSSE 2016 | 2015 | 2014 | 2013 | **Moy. 4** | Moy. sans 2014 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| C2 in-context | **0,839** | **0,862** | 0,975 | **0,706** | 0,846 | **0,802** | 0,768 | 0,816 | 0,862 | 0,708 | 0,789 | 0,764 |
+| C2 in-context + MinT | 0,862 | 0,867 | 0,929 | 0,738 | 0,849 | 0,822 | **0,749** | **0,789** | 0,829 | **0,702** | **0,767** | **0,747** |
+| C2 in-context + WLS-var | 0,847 | 0,871 | 0,933 | 0,720 | 0,843 | 0,813 | 0,763 | 0,809 | 0,841 | 0,705 | 0,780 | 0,759 |
+| C2 série par série | 0,853 | 0,877 | 0,919 | 0,712 | **0,840** | 0,814 | 0,780 | 0,830 | 0,843 | 0,714 | 0,792 | 0,775 |
+| C2 série par série + MinT | 0,872 | 0,875 | 0,895 | 0,742 | 0,846 | 0,830 | 0,755 | 0,799 | 0,814 | 0,707 | 0,769 | 0,753 |
+| Chronos-Bolt + MinT | 0,893 | 0,883 | 0,893 | 0,779 | 0,862 | 0,852 | 0,761 | 0,802 | 0,814 | 0,735 | 0,778 | 0,766 |
+| ETS + MinT | 0,893 | 0,896 | **0,883** | 0,781 | 0,863 | 0,857 | 0,763 | 0,799 | **0,794** | 0,717 | 0,768 | 0,760 |
+| Naïf saisonnier | 1,165 | 1,128 | 1,105 | 0,980 | 1,095 | 1,091 | 1,037 | 1,033 | 1,031 | 0,947 | 1,012 | 1,005 |
+
+**Lecture.**
+
+- **Hors 2014, le classement est stable** : in-context seul a le meilleur MASE aux 3 origines,
+  in-context + MinT le meilleur RMSSE aux 3 origines. L'apport du contexte (in-context contre
+  série par série, sans réconciliation) va de −0,9 à −1,7 % de MASE global, et jusqu'à −7 % sur les
+  États et −9 % sur les motifs.
+- **2014 renverse tout.** Le dernier point observé avant cette origine (décembre 2013) est un
+  pic isolé d'environ 1 450 visiteurs-nuits contre une centaine d'habitude, sur les séries
+  « État D, autres motifs » et « Zone DA, autres motifs ». Chronos-2 série par série le
+  prolonge déjà (prévision moyenne 490 à 530 pour un réel d'environ 100), l'in-context le
+  prolonge **deux à trois fois plus** (1 200 à 1 340). Sur les 32 séries État × Motif, la seule
+  série « État D, autres motifs » fait passer le MASE moyen de l'in-context de 1,02 à 1,69. L'attention de groupe
+  propage donc aussi les anomalies, et c'est un risque propre à l'in-context.
+- **En moyenne sur 4 origines, l'in-context ne remplace pas la réconciliation** : MASE à
+  égalité avec Chronos-2 série par série + MinT (0,846), RMSSE moins bon (0,789 contre 0,769).
+  Le meilleur compromis global est **in-context + WLS-var** (MASE 0,843, RMSSE 0,780), mais
+  les écarts entre les quatre premières lignes restent de l'ordre de 1 à 3 %, à confirmer
+  par des tests appariés.
+- **Incohérence au total** : 4 à 12 % pour l'in-context selon l'origine, 6 à 16 % pour
+  Chronos-2 série par série, 1,5 à 5 % pour ETS. Le constat de la section 2 tient.
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
@@ -186,26 +227,28 @@ médiane puis la moyenne des quantiles 0,1 à 0,9, et réconcilie les deux. Les 
 | Hypothèse | Verdict provisoire | Éléments |
 |---|---|---|
 | **H1** — les TSFM sont incohérents, d'une ampleur comparable à ETS | **Incohérents : oui. Comparables : non, 2 à 3 fois plus.** | Section 2. Cause identifiée : prévision médiane sur séries asymétriques. L'in-context ne corrige pas. |
-| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (1 origine) : −2,5 % RMSSE, +2,7 % MASE. |
+| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (4 origines) : RMSSE meilleur aux 4 origines (−0,9 à −3,8 %), MASE meilleur 1 fois sur 4. |
 | **H3** — le gain se concentre aux niveaux bas | **Plutôt rejetée.** | Le gain le plus net est aux niveaux intermédiaires et croisés (État, Zone, Région, État × Motif). Au bas, MinT améliore le RMSSE mais dégrade le MASE. Au total, l'effet est instable, souvent négatif. |
 | **H4** — la réconciliation probabiliste améliore le CRPS | **Non testée.** | Le pipeline n'enregistre pas encore de quantiles ni de CRPS. |
 
-**Question centrale.** Sur cette seule origine, Chronos-2 in-context **remplace
-largement** la réconciliation pour l'erreur absolue (meilleur MASE à 4 niveaux sur 8, dont le total et le bas, et au
-global) et pour les agrégats. Il ne la remplace pas pour l'erreur quadratique aux niveaux
-fins, où MinT par-dessus garde un petit avantage (−2,5 % RMSSE global). Ses prévisions
-restent nettement incohérentes : si la cohérence est exigée, il faut quand même
-réconcilier, et le choix de la méthode (MinT contre WLS-var) dépend de la métrique visée.
+**Question centrale.** Sur 4 origines, Chronos-2 in-context **ne remplace pas** la
+réconciliation. Il est le meilleur en MASE 3 années sur 4, mais une seule anomalie dans
+l'historique suffit à le faire passer derrière Chronos-2 série par série + MinT, et il reste
+moins bon en RMSSE. Ses prévisions sont nettement incohérentes. La meilleure option
+mesurée est **in-context + réconciliation** (MinT pour le RMSSE, WLS-var pour un compromis
+MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
 
 ## 6. Prochaines étapes proposées
 
-1. **Chronos-2 (in-context et série par série) sur les 4 origines.** Indispensable avant
-   toute conclusion ; environ 4 × 70 s sur T4.
-2. **Enregistrer les quantiles** des TSFM (et pas seulement q0,5) : permet le CRPS (H4),
+1. ~~Chronos-2 sur les 4 origines~~ : fait (section 1 bis).
+2. **Robustesse aux anomalies** : refaire 2014 en écrêtant les pics du contexte (par
+   exemple au-delà de 5 écarts interquartiles), pour séparer l'effet in-context de l'effet
+   « pic au dernier point ».
+3. **Enregistrer les quantiles** des TSFM (et pas seulement q0,5) : permet le CRPS (H4),
    la moyenne comme prévision ponctuelle, et la réconciliation probabiliste.
-3. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les
+4. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les
    deux campagnes avec la moyenne : c'est la comparaison équitable avec ETS pour H1 et H2.
-4. **Tests appariés** (Wilcoxon série par série, puis Friedman / Nemenyi, MCB) au lieu de
+5. **Tests appariés** (Wilcoxon série par série, puis Friedman / Nemenyi, MCB) au lieu de
    moyennes par niveau ; garder les métriques par série dans les sorties.
-5. Ensuite seulement : groupes d'environ 100 séries pour Chronos-2, TimesFM, Moirai,
+6. Ensuite seulement : groupes d'environ 100 séries pour Chronos-2, TimesFM, Moirai,
    Top-Down, puis M5.
