@@ -10,6 +10,7 @@ chiffres CPU et GPU sont identiques sur les origines communes.
 | Glissante | [`tourism_chronos_rolling.yaml`](../../../configs/tourism_chronos_rolling.yaml) | naïf saisonnier, ETS, Chronos-Bolt small | 4 (tests 2013 à 2016) |
 | Chronos-2 glissante | [`tourism_chronos2_rolling.yaml`](../../../configs/tourism_chronos2_rolling.yaml) | les 5 modèles | 4 (tests 2013 à 2016) |
 | Chronos-2 nettoyé | [`tourism_chronos2_clip.yaml`](../../../configs/tourism_chronos2_clip.yaml) | Chronos-2 (deux modes) avec et sans nettoyage des pics, ETS | 4 (tests 2013 à 2016) |
+| Tout nettoyé | [`tourism_clip_all.yaml`](../../../configs/tourism_clip_all.yaml) | les 5 modèles, chacun avec et sans nettoyage | 4 (tests 2013 à 2016) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
@@ -23,6 +24,13 @@ identique, au chiffre près, à la campagne in-context (même cache).
 > H4 (probabiliste) n'est pas encore testable.
 
 ## En bref
+
+- **Comparaison équitable (section 1 quater).** Avec le même nettoyage pour tous, ETS en
+  profite autant que Chronos-2 (−4 % de MASE). Chronos-2 in-context nettoyé reste le
+  meilleur en MASE aux 4 origines, mais avec 2 % d'avance sur ETS nettoyé au lieu de 6 %.
+  En RMSSE, Chronos-2 in-context nettoyé + MinT et ETS nettoyé + MinT sont à égalité
+  (0,758 contre 0,760).
+
 
 0. **Mise à jour du 25/11 (section 1 ter).** Une fois les pics isolés retirés du contexte
    (0,85 % des points), **Chronos-2 in-context redevient le meilleur en MASE aux 4 origines**
@@ -122,6 +130,57 @@ décembre 2013 (1 458 ramené à 89 pour la série « État D, autres motifs »)
   in-context.
 - Incohérence au total : le nettoyage la fait remonter en 2014 (4 % à 10 %). Le pic, présent
   dans l'État D et dans le total, « alignait » par hasard les niveaux en 2014.
+
+## 1 quater. Le même nettoyage pour tous les modèles
+
+`with_clipped_context` applique `clip_outliers` (k = 5) à l'entrée de n'importe quel modèle
+(`seasonal_naive_clip`, `ets_clip`, `chronos_bolt_small_clip`). Pour ETS et le naïf, les
+résidus ajustés sont recalculés sur la série brute : WLS-var et MinT voient les vraies
+erreurs, pics compris.
+
+**Global (555 séries), moyenne des 4 origines**
+
+| Modèle | Sans nettoyage, aucune | Nettoyé, aucune | Nettoyé + WLS-var | Nettoyé + MinT |
+|---|---|---|---|---|
+| *MASE* | | | | |
+| Chronos-2 in-context | 0,846 | **0,816** | 0,826 | 0,832 |
+| Chronos-2 série par série | 0,840 | 0,825 | 0,833 | 0,838 |
+| ETS | 0,871 | 0,834 | 0,838 | 0,841 |
+| Chronos-Bolt small | 0,851 | 0,850 | 0,857 | 0,862 |
+| Naïf saisonnier | 1,095 | 1,027 | 1,028 | 1,033 |
+| *RMSSE* | | | | |
+| Chronos-2 in-context | 0,789 | 0,778 | 0,772 | **0,758** |
+| Chronos-2 série par série | 0,792 | 0,786 | 0,778 | 0,764 |
+| ETS | 0,778 | 0,768 | 0,763 | 0,760 |
+| Chronos-Bolt small | 0,811 | 0,810 | 0,803 | 0,778 |
+| Naïf saisonnier | 1,012 | 0,944 | 0,935 | 0,935 |
+
+**Par année de test (nettoyé)**
+
+| | 2016 | 2015 | 2014 | 2013 |
+|---|---|---|---|---|
+| MASE, C2 in-context | **0,840** | **0,865** | **0,855** | **0,705** |
+| MASE, ETS | 0,854 | 0,873 | 0,858 | 0,751 |
+| RMSSE, C2 in-context + MinT | **0,749** | **0,790** | 0,792 | **0,701** |
+| RMSSE, ETS + MinT | 0,751 | 0,794 | **0,787** | 0,709 |
+
+**Lecture.**
+
+- **ETS profite autant du nettoyage que Chronos-2** : −4,2 % de MASE et −1,3 % de RMSSE
+  (Chronos-2 in-context : −3,5 % et −1,4 %). Le naïf saisonnier aussi (−6 %), puisqu'il
+  répète le pic tel quel. **Chronos-Bolt n'y est presque pas sensible** (−0,1 %) : il
+  amortissait déjà les pics.
+- **En MASE, Chronos-2 in-context nettoyé reste le meilleur aux 4 origines**, mais son avance
+  sur ETS nettoyé n'est plus que de 2,2 % en moyenne (0,816 contre 0,834), au lieu de 6,3 %
+  contre l'ETS brut. Une partie de l'avance des TSFM venait donc de leur meilleure tenue face
+  aux anomalies, pas seulement de la qualité de prévision.
+- **En RMSSE, la meilleure option est une égalité** : Chronos-2 in-context nettoyé + MinT
+  (0,758) et ETS nettoyé + MinT (0,760), le premier devant 3 années sur 4 avec des écarts de
+  0,3 à 1,1 %. Sans tests appariés, on ne peut pas les départager.
+- **La réconciliation garde le même profil** pour tous les modèles nettoyés : MinT améliore
+  le RMSSE (−1 à −4 %) et dégrade un peu le MASE (+0,8 à +2 %).
+- Conséquence pour le protocole : **tous les modèles doivent recevoir le même nettoyage**,
+  sinon on mesure surtout la robustesse aux anomalies.
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
@@ -292,9 +351,8 @@ MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
 ## 6. Prochaines étapes proposées
 
 1. ~~Chronos-2 sur les 4 origines~~ : fait (section 1 bis).
-2. ~~Robustesse aux anomalies~~ : fait (section 1 ter). Reste à tester la sensibilité au
-   seuil k (3, 5, 8) et à appliquer le même nettoyage à ETS et Chronos-Bolt pour une
-   comparaison équitable.
+2. ~~Robustesse aux anomalies~~ : fait (sections 1 ter et 1 quater). Reste à tester la
+   sensibilité au seuil k (3, 5, 8).
 3. **Enregistrer les quantiles** des TSFM (et pas seulement q0,5) : permet le CRPS (H4),
    la moyenne comme prévision ponctuelle, et la réconciliation probabiliste.
 4. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les

@@ -185,3 +185,19 @@ def test_clip_outliers_removes_isolated_spike_only():
     assert Z[1, -1] < 200
     np.testing.assert_array_equal(Z[:, :-1], Y[:, :-1])
     np.testing.assert_array_equal(Z[[0, 2]], Y[[0, 2]])
+
+
+def test_with_clipped_context_keeps_raw_fitted_residuals():
+    from tsfm_hier.forecasters import seasonal_naive, with_clipped_context
+
+    rng = np.random.default_rng(1)
+    months = np.arange(60)
+    Y = 100 + 30 * np.sin(2 * np.pi * months / 12) + 5 * rng.standard_normal((2, 60))
+    Y[0, 40] = 2000.0  # spike inside the context
+    raw = seasonal_naive(Y, 12, season=12)
+    clean = with_clipped_context(seasonal_naive)(Y, 12, season=12)
+    # The cleaned model forecasts from the cleaned context...
+    np.testing.assert_allclose(clean.mean, raw.mean)  # spike is not in the last season
+    # ...but its residuals are measured against the raw series, spike included.
+    assert clean.resid[0, 40 - 12] > 1000
+    np.testing.assert_allclose(clean.resid[1], raw.resid[1])

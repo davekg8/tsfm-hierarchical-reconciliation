@@ -190,6 +190,27 @@ def chronos2(
     return BaseForecast(_chronos2_mean(pipe, list(Y), h, batch_size))
 
 
+def with_clipped_context(fn, k: float = 5.0):
+    """Wrap a forecaster so that it sees a context cleaned by `clip_outliers`.
+
+    Fitted residuals (ETS, naive) are recomputed against the raw series, so WLS-var and MinT
+    see the model's real in-sample errors, spikes included. Backtest residuals already compare
+    with the raw targets, since each origin's context is cleaned and the target is not.
+    """
+
+    def wrapped(Y: np.ndarray, h: int, **kwargs) -> BaseForecast:
+        season = kwargs.get("season") or 12
+        Yc = clip_outliers(Y, k, season)
+        base = fn(Yc, h, **kwargs)
+        if base.resid is not None:
+            m = base.resid.shape[1]
+            fit = Yc[:, -m:] - base.resid
+            base = BaseForecast(base.mean, Y[:, -m:] - fit)
+        return base
+
+    return wrapped
+
+
 FORECASTERS = {
     "seasonal_naive": seasonal_naive,
     "ets": ets,
@@ -206,6 +227,9 @@ FORECASTERS = {
         *a, mode="univariate", clip_spikes=5.0, **k
     ),
 }
+# Every base model with a cleaned context, for a fair comparison with chronos2_*_clip.
+for _name in ("seasonal_naive", "ets", "chronos_bolt_small"):
+    FORECASTERS[f"{_name}_clip"] = with_clipped_context(FORECASTERS[_name])
 
 RESID_SOURCES = ("auto", "fitted", "backtest")
 
