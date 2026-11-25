@@ -1,0 +1,58 @@
+# Évaluation à 12 origines sur TourismLarge (tests 2005 à 2016), pour les tests appariés.
+#
+# Avec 4 origines (tourism_significance.yaml), le DM par blocs n'a que 3 degrés de liberté et ne
+# conclut pas dans le temps. Ici : 12 origines espacées de 12 mois, fenêtres de test disjointes
+# (une année civile chacune), donc 12 blocs indépendants pour le DM par blocs (t à 11 ddl).
+# L'origine la plus ancienne garde 84 mois d'historique (1998-2004), assez pour ETS, l'échelle
+# saisonnière du MASE et les 36 résidus à un pas (contexte minimal 48 mois).
+# Les 4 origines les plus récentes sont celles de tourism_clip_all.yaml : le cache est réutilisé.
+#
+# Mêmes modèles (avec et sans nettoyage des pics, k = 5) et mêmes réconciliations que
+# tourism_clip_all.yaml. Sur Colab : notebooks/colab_run.ipynb. En local :
+#   python scripts/run_experiment.py   --config configs/tourism_12origins.yaml
+#   python scripts/significance_tests.py --config configs/tourism_12origins.yaml
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 12
+origin_step: 12
+models:
+  - seasonal_naive
+  - seasonal_naive_clip
+  - ets
+  - ets_clip
+  - chronos_bolt_small
+  - chronos_bolt_small_clip
+  - chronos2_univariate
+  - chronos2_univariate_clip
+  - chronos2_in_context
+  - chronos2_in_context_clip
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  # Mêmes comparaisons que tourism_significance.yaml, plus l'effet du nettoyage sur ETS.
+  pairs:
+    - [chronos2_in_context_clip/none, ets_clip/none]
+    - [chronos2_in_context_clip/mint_shrink, ets_clip/mint_shrink]
+    - [chronos2_in_context_clip/none, chronos2_univariate_clip/none]
+    - [chronos2_in_context_clip/none, chronos_bolt_small_clip/none]
+    - [chronos2_in_context_clip/none, chronos2_in_context/none]
+    - [ets_clip/none, ets/none]
+    - [chronos2_in_context_clip/mint_shrink, chronos2_in_context_clip/none]
+    - [ets_clip/mint_shrink, ets_clip/none]
+  ranking:
+    models: [seasonal_naive_clip, ets_clip, chronos_bolt_small_clip, chronos2_univariate_clip,
+             chronos2_in_context_clip]
+    methods: [none, mint_shrink]
