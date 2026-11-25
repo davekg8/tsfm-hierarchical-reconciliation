@@ -1,0 +1,28 @@
+# Chronos-2 in-context sur 4 origines glissantes (tests 2013 à 2016).
+#
+# Même protocole que tourism_chronos2_incontext.yaml, mais sur les 4 origines de
+# tourism_chronos_rolling.yaml, pour vérifier que l'avantage de l'in-context (et l'effet
+# de MinT par-dessus) tient d'une année à l'autre. Naïf, ETS et Chronos-Bolt sont déjà en
+# cache sur Drive pour ces 4 origines : seul Chronos-2 est calculé.
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 4
+origin_step: 12
+models:
+  - seasonal_naive
+  - ets
+  - chronos_bolt_small
+  - chronos2_univariate
+  - chronos2_in_context
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
