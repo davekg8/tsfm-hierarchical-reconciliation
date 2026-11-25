@@ -11,6 +11,7 @@ chiffres CPU et GPU sont identiques sur les origines communes.
 | Chronos-2 glissante | [`tourism_chronos2_rolling.yaml`](../../../configs/tourism_chronos2_rolling.yaml) | les 5 modèles | 4 (tests 2013 à 2016) |
 | Chronos-2 nettoyé | [`tourism_chronos2_clip.yaml`](../../../configs/tourism_chronos2_clip.yaml) | Chronos-2 (deux modes) avec et sans nettoyage des pics, ETS | 4 (tests 2013 à 2016) |
 | Tout nettoyé | [`tourism_clip_all.yaml`](../../../configs/tourism_clip_all.yaml) | les 5 modèles, chacun avec et sans nettoyage | 4 (tests 2013 à 2016) |
+| 12 origines | [`tourism_12origins.yaml`](../../../configs/tourism_12origins.yaml) | les 5 modèles, chacun avec et sans nettoyage | 12 (tests 2005 à 2016, GPU T4) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
@@ -25,6 +26,14 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **12 origines (section 1 sexies, 25/11).** Sur 12 années de test (2005 à 2016), Chronos-2
+  in-context nettoyé bat ETS nettoyé en MASE de **−5,4 %**, chaque année et sur 86 % des
+  séries, et c'est **significatif dans le temps** (DM par blocs p = 0,003 après Holm). Mais
+  l'écart est de −5 à −10 % sur 2005-2013 et de −0,3 à −1,5 % sur 2014-2016 : les 4 origines
+  précédentes tombaient dans la période la moins favorable. En RMSSE, Chronos-2 + MinT est
+  le meilleur (0,689 contre 0,699 pour ETS + MinT), mais l'écart n'est pas établi dans le
+  temps. MinT améliore significativement le RMSSE des deux familles et dégrade
+  significativement le MASE de Chronos-2 (+3,5 %).
 - **Tests appariés (section 1 quinquies).** L'avance en MASE de Chronos-2 in-context nettoyé
   sur ETS nettoyé (−2,1 %) est significative à travers les séries (60 % des séries, Wilcoxon
   p = 4·10⁻⁹ après Holm), mais pas à travers les 4 années (Diebold-Mariano non
@@ -324,6 +333,105 @@ significatif aux deux familles de modèles. La conclusion pour le projet est don
 Chronos-2 en zero-shot, la réconciliation reste utile, et l'avantage du TSFM sur une bonne
 base statistique nettoyée est faible.
 
+## 1 sexies. Douze origines (tests 2005 à 2016) : ce que le temps confirme
+
+Config [`tourism_12origins.yaml`](../../../configs/tourism_12origins.yaml), lancée sur Colab
+(GPU T4) le 25/11/2026 avec [`notebooks/colab_run.ipynb`](../../../notebooks/colab_run.ipynb)
+(Chronos-2 : 4 à 6 min par variante pour les 12 origines ; ETS : 32 min sur le CPU de Colab). 12 origines espacées de 12 mois :
+chaque année civile de 2005 à 2016 est une fenêtre de test, sans chevauchement. L'historique
+va de 84 mois (test 2005) à 216 mois (test 2016). Mêmes 10 modèles (avec et sans nettoyage
+des pics) et mêmes 6 réconciliations que la section 1 quater. CSV :
+[`data/12origins/`](data/12origins/).
+
+**Contrôle.** Sur les 4 origines communes (2013 à 2016), les chiffres GPU reproduisent ceux
+de la section 1 quater à 10⁻⁶ près (10⁻⁴ pour ETS, dont l'optimiseur n'est pas
+déterministe au dernier chiffre).
+
+Avec 12 blocs, le DM par blocs a 11 degrés de liberté au lieu de 3 : il peut maintenant
+conclure dans la dimension temporelle. Même méthode qu'en section 1 quinquies, 8 paires
+(on ajoute l'effet du nettoyage sur ETS), Holm sur 72 tests par type.
+
+### Résultats, toutes séries (555), moyenne des 12 origines
+
+| Comparaison (A contre B) | Métrique | Écart A/B | IC 95 % bootstrap | Séries où A gagne | Wilcoxon (Holm) | DM HAC (Holm) | DM blocs (Holm) |
+|---|---|---|---|---|---|---|---|
+| C2 in-context nettoyé contre ETS nettoyé | MASE | **−5,4 %** | [−7,4 ; −3,6] % | 86 % | **10⁻⁶⁷** | **9·10⁻⁸** | **0,003** |
+| | RMSSE | −1,0 % | [−2,5 ; +0,4] % | 54 % | 0,04 | 1 | 1 |
+| C2 in-context nettoyé + MinT contre ETS nettoyé + MinT | MASE | **−2,5 %** | [−3,5 ; −1,6] % | 75 % | **2·10⁻³⁶** | **2·10⁻⁸** | **0,002** |
+| | RMSSE | −1,4 % | [−2,2 ; −0,7] % | 66 % | **9·10⁻¹⁸** | 1 | 1 |
+| C2 in-context nettoyé contre C2 série par série nettoyé | MASE | **−0,95 %** | [−1,3 ; −0,6] % | 64 % | **4·10⁻²¹** | **2·10⁻⁸** | **0,004** |
+| | RMSSE | −0,7 % | [−1,0 ; −0,4] % | 58 % | **3·10⁻⁹** | **6·10⁻⁴** | 0,07 |
+| C2 in-context nettoyé contre Chronos-Bolt nettoyé | MASE | **−5,6 %** | [−7,0 ; −4,2] % | 76 % | **6·10⁻⁵²** | **4·10⁻¹⁵** | **4·10⁻⁵** |
+| | RMSSE | **−5,3 %** | [−6,8 ; −4,0] % | 69 % | **3·10⁻³⁸** | **10⁻⁹** | **2·10⁻⁴** |
+| C2 in-context nettoyé contre non nettoyé | MASE | −1,4 % | [−5,2 ; 0,0] % | 49 % | 1 | 1 | 1 |
+| ETS nettoyé contre ETS non nettoyé | MASE | **−5,8 %** | [−10,9 ; −3,7] % | 38 % | **10⁻³⁴** | **10⁻⁶** | **0,006** |
+| | RMSSE | −1,8 % | [−3,7 ; −1,0] % | 32 % | **6·10⁻¹⁹** | 1 | 1 |
+| C2 in-context nettoyé : MinT contre aucune | MASE | **+3,5 %** (MinT pire) | [+2,1 ; +4,9] % | 30 % | **10⁻²⁷** | **3·10⁻⁸** | **0,003** |
+| | RMSSE | **−1,5 %** | [−2,3 ; −0,7] % | 66 % | **2·10⁻²⁰** | **4·10⁻⁵** | **0,02** |
+| ETS nettoyé : MinT contre aucune | MASE | +0,35 % | [−0,3 ; +1,0] % | 54 % | 1 | 1 | 1 |
+| | RMSSE | **−1,1 %** | [−1,4 ; −0,7] % | 64 % | **9·10⁻¹³** | **3·10⁻¹⁴** | **2·10⁻⁴** |
+
+Précision moyenne (toutes séries, 12 origines), meilleures options : C2 in-context nettoyé
+MASE 0,723 (ETS nettoyé 0,765) ; C2 in-context nettoyé + MinT RMSSE 0,689 (ETS nettoyé +
+MinT 0,699). Incohérence relative moyenne des prévisions de base : ETS 0,08 à 0,09,
+Chronos-Bolt 0,12, Chronos-2 0,12 à 0,13 (in-context compris).
+
+![Écart par année](figures/fig8_ecart_par_annee.png)
+
+![MCB MASE, 12 origines](figures/fig9_mcb_mase_12origines.png) ![MCB RMSSE, 12 origines](figures/fig10_mcb_rmsse_12origines.png)
+
+**MCB, 555 séries, 12 origines (CD = 0,575).** Le groupe « aussi bon que le meilleur » ne
+contient plus qu'une méthode par métrique : **C2 in-context nettoyé sans réconciliation en
+MASE** (rang moyen 2,55, devant C2 série par série nettoyé 3,32) et **C2 in-context nettoyé
++ MinT en RMSSE** (2,93, devant C2 série par série + MinT 3,57 et ETS nettoyé + MinT 4,06).
+
+### Lecture
+
+- **L'avance de Chronos-2 sur ETS en MASE est maintenant établie dans le temps**, et plus
+  grande qu'on ne le pensait : −5,4 % en moyenne, 86 % des séries, DM par blocs p = 0,003
+  après Holm. Elle tient avec MinT des deux côtés (−2,5 %, p = 0,002). Chronos-2 bat ETS en
+  MASE **chaque année de 2005 à 2016**.
+- **Mais elle dépend fortement de l'année.** L'écart est de −5 à −10 % de 2005 à 2013, et
+  seulement de −0,3 à −1,5 % de 2014 à 2016. Les 4 origines de la section 1 quinquies
+  tombaient presque toutes dans la période la moins favorable : d'où le −2,1 % « non
+  significatif dans le temps ». Deux explications possibles, non départagées ici :
+  (1) **l'historique** : ETS a 84 à 180 mois pour apprendre sur 2005-2013, contre 192 à 216
+  ensuite, et les TSFM se débrouillent mieux avec un historique court ; (2) **la
+  contamination** : si des séries de tourisme australien proches de TourismLarge sont dans
+  les corpus de pré-entraînement de Chronos-2, les années anciennes seraient « déjà vues ».
+  Ce second point n'est pas vérifiable avec nos données ; il invite à prudence sur les
+  années anciennes.
+- **En RMSSE, toujours pas d'écart établi dans le temps.** Sans réconciliation : −1,0 %,
+  intervalle qui contient 0, DM non significatif ; ETS est même meilleur en 2014-2016.
+  Avec MinT des deux côtés : −1,4 %, significatif à travers les séries (Wilcoxon,
+  bootstrap) mais pas dans le temps (DM par blocs p brute = 0,31). L'« égalité » de la
+  section 1 quinquies devient un **léger avantage de Chronos-2 + MinT, régulier entre séries
+  mais pas d'une année sur l'autre**.
+- **La réconciliation MinT reste utile en RMSSE, maintenant de façon établie dans le temps**
+  pour les deux familles : −1,5 % pour C2 in-context (p = 0,02) et −1,1 % pour ETS
+  (p = 2·10⁻⁴). **En MASE, elle dégrade significativement Chronos-2** (+3,5 %, 70 % des
+  séries, p = 0,003) mais pas ETS (+0,35 %, non significatif). C'est la signature du
+  mécanisme médiane / moyenne de la section 4, confirmée sur 12 ans.
+- **L'in-context apporte un petit gain établi** sur le mode série par série : −0,95 % en
+  MASE (DM par blocs p = 0,004), −0,7 % en RMSSE (p = 0,07, limite).
+- **Le nettoyage des pics** n'a pas d'effet significatif sur Chronos-2 en moyenne, mais
+  il **améliore ETS de façon significative** (−5,8 % MASE, p = 0,006), alors qu'il ne gagne
+  que sur 38 % des séries : il évite quelques grosses erreurs plutôt qu'il n'améliore
+  partout. Sans nettoyage, l'avance de Chronos-2 sur ETS serait encore plus large : le
+  nettoyage de toutes les bases reste indispensable pour une comparaison équitable.
+- **Par niveau**, le gain de Chronos-2 sur ETS se fait au bas et aux niveaux fins (Région,
+  Région × Motif : −5 à −6 % MASE). Au niveau Pays et État, aucune différence
+  significative ; au total (Pays), ETS est même un peu meilleur (+1,3 %, non significatif).
+  MinT dégrade le niveau Pays pour les deux modèles (+2 à +5 % selon la métrique).
+
+**Verdict (12 origines).** La conclusion de la section 1 quinquies se renforce dans un
+sens et se nuance dans l'autre. Chronos-2 in-context nettoyé est **significativement le
+meilleur en MASE, dans le temps comme entre les séries**, mais son avance sur ETS est
+surtout acquise sur les années à historique court. En erreur quadratique, la meilleure
+option est **Chronos-2 in-context + MinT**, avec un avantage sur ETS + MinT faible et non
+établi dans le temps. Et la réconciliation reste utile : elle améliore significativement le
+RMSSE des deux familles, au prix du MASE pour Chronos (prévision médiane).
+
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
 ![Précision par niveau](figures/fig1_niveaux_concurrents.png)
@@ -473,9 +581,14 @@ médiane puis la moyenne des quantiles 0,1 à 0,9, et réconcilie les deux. Les 
 | Hypothèse | Verdict provisoire | Éléments |
 |---|---|---|
 | **H1** — les TSFM sont incohérents, d'une ampleur comparable à ETS | **Incohérents : oui. Comparables : non, 2 à 3 fois plus.** | Section 2. Cause identifiée : prévision médiane sur séries asymétriques. L'in-context ne corrige pas. |
-| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (4 origines) : RMSSE meilleur aux 4 origines (−0,9 à −3,8 %), MASE meilleur 1 fois sur 4. |
-| **H3** — le gain se concentre aux niveaux bas | **Plutôt rejetée.** | Le gain le plus net est aux niveaux intermédiaires et croisés (État, Zone, Région, État × Motif). Au bas, MinT améliore le RMSSE mais dégrade le MASE. Au total, l'effet est instable, souvent négatif. |
+| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (4 origines) : RMSSE meilleur aux 4 origines (−0,9 à −3,8 %), MASE meilleur 1 fois sur 4. Sur 12 origines (nettoyés) : gain RMSSE de MinT significatif pour C2 (−1,5 %) comme pour ETS (−1,1 %), MASE dégradé significativement pour C2 (+3,5 %) seulement. |
+| **H3** — le gain se concentre aux niveaux bas | **Plutôt rejetée.** | Le gain le plus net est aux niveaux intermédiaires et croisés (État, Zone, Région, État × Motif). Au bas, MinT améliore le RMSSE mais dégrade le MASE. Au total, l'effet est instable, souvent négatif. Confirmé sur 12 origines : MinT dégrade le niveau Pays de 2 à 5 % pour C2 comme pour ETS. |
 | **H4** — la réconciliation probabiliste améliore le CRPS | **Non testée.** | Le pipeline n'enregistre pas encore de quantiles ni de CRPS. |
+
+**Question centrale (mise à jour 12 origines, section 1 sexies).** Sur 2005-2016, Chronos-2
+in-context nettoyé est significativement le meilleur en MASE et in-context + MinT le meilleur
+en RMSSE : la réconciliation garde un gain significatif en RMSSE par-dessus l'in-context.
+L'avance sur ETS nettoyé est nette sur les années à historique court, faible sur 2014-2016.
 
 **Question centrale (mise à jour après nettoyage, section 1 ter).** Avec un contexte nettoyé
 des pics isolés, Chronos-2 in-context est le meilleur modèle en MASE aux 4 origines et
@@ -499,7 +612,9 @@ MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
    la moyenne comme prévision ponctuelle, et la réconciliation probabiliste.
 4. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les
    deux campagnes avec la moyenne : c'est la comparaison équitable avec ETS pour H1 et H2.
-5. ~~Tests appariés~~ : fait (section 1 quinquies). Pour conclure aussi dans la dimension
-   temporelle, passer à 12 origines ou plus (pas de 3 à 6 mois).
+5. ~~Tests appariés~~ : fait (section 1 quinquies). ~~12 origines~~ : fait (section 1 sexies).
+   Reste à départager « historique court » et « contamination » pour les années anciennes,
+   par exemple en tronquant le contexte de Chronos-2 aux 84 derniers mois à toutes les
+   origines, ou en vérifiant les corpus de pré-entraînement.
 6. Ensuite seulement : groupes d'environ 100 séries pour Chronos-2, TimesFM, Moirai,
    Top-Down, puis M5.
