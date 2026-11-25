@@ -36,6 +36,7 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 ├── configs/            # configs YAML des expériences (jeu de données × modèle × réconciliation)
 ├── data/               # données brutes et préparées (non versionnées)
 ├── docs/               # plan de recherche, état de l'art (related_work.md), bibliographie
+│   └── results/        # rapports de résultats commentés (tableaux, figures, CSV)
 ├── notebooks/          # explorations, figures, colab_run.ipynb (expériences sur GPU Colab)
 ├── results/            # sorties des expériences (non versionnées)
 ├── scripts/            # points d'entrée CLI

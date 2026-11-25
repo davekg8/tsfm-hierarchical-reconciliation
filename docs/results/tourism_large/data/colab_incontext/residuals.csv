@@ -1,0 +1,6 @@
+model,origin,cutoff,resid_source,n_resid,seconds
+seasonal_naive,0,2016-01-01,fitted,204,0.0007693000000017491
+ets,0,2016-01-01,fitted,216,131.0454135870001
+chronos_bolt_small,0,2016-01-01,backtest,36,33.91814486399994
+chronos2_univariate,0,2016-01-01,backtest,36,31.37621281500003
+chronos2_in_context,0,2016-01-01,backtest,36,35.070372667000015
