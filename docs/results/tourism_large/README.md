@@ -9,6 +9,7 @@ chiffres CPU et GPU sont identiques sur les origines communes.
 | In-context | [`tourism_chronos2_incontext.yaml`](../../../configs/tourism_chronos2_incontext.yaml) | naïf saisonnier, ETS, Chronos-Bolt small, Chronos-2 série par série, Chronos-2 in-context | 1 (test 2016) |
 | Glissante | [`tourism_chronos_rolling.yaml`](../../../configs/tourism_chronos_rolling.yaml) | naïf saisonnier, ETS, Chronos-Bolt small | 4 (tests 2013 à 2016) |
 | Chronos-2 glissante | [`tourism_chronos2_rolling.yaml`](../../../configs/tourism_chronos2_rolling.yaml) | les 5 modèles | 4 (tests 2013 à 2016) |
+| Chronos-2 nettoyé | [`tourism_chronos2_clip.yaml`](../../../configs/tourism_chronos2_clip.yaml) | Chronos-2 (deux modes) avec et sans nettoyage des pics, ETS | 4 (tests 2013 à 2016) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
@@ -23,6 +24,11 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+0. **Mise à jour du 25/11 (section 1 ter).** Une fois les pics isolés retirés du contexte
+   (0,85 % des points), **Chronos-2 in-context redevient le meilleur en MASE aux 4 origines**
+   (moyenne 0,816 contre 0,846 pour Chronos-2 série par série + MinT), et **in-context + MinT
+   le meilleur en RMSSE aux 4 origines** (0,758). Le point 1 ci-dessous décrit le résultat
+   *sans* nettoyage.
 1. **Sur 4 origines, Chronos-2 in-context ne bat plus Chronos-2 série par série + MinT en
    moyenne** (MASE global 0,846 contre 0,846, RMSSE 0,789 contre 0,769). Sur 3 années
    de test sur 4, l'in-context sans réconciliation a le meilleur MASE et l'in-context + MinT
@@ -77,6 +83,45 @@ identique, au chiffre près, à la campagne in-context (même cache).
   par des tests appariés.
 - **Incohérence au total** : 4 à 12 % pour l'in-context selon l'origine, 6 à 16 % pour
   Chronos-2 série par série, 1,5 à 5 % pour ETS. Le constat de la section 2 tient.
+
+## 1 ter. Nettoyer les pics du contexte (tests 2013 à 2016)
+
+`clip_outliers` (dans `src/tsfm_hier/forecasters.py`) remplace un point par une base robuste
+quand il la dépasse de plus de 5 fois le niveau moyen de sa série. La base est le maximum
+entre la médiane des 12 derniers mois et la médiane du même mois sur les 3 années
+précédentes. La règle touche 0,82 à 0,86 % des points selon l'origine, dont le pic de
+décembre 2013 (1 458 ramené à 89 pour la série « État D, autres motifs »). Seule l'entrée du modèle change : cibles,
+échelles MASE/RMSSE et résidus évalués restent les vraies valeurs.
+
+**Global (555 séries)**
+
+| Modèle + méthode | MASE 2016 | 2015 | 2014 | 2013 | **Moy. 4** | RMSSE 2016 | 2015 | 2014 | 2013 | **Moy. 4** |
+|---|---|---|---|---|---|---|---|---|---|---|
+| C2 in-context | 0,839 | 0,862 | 0,975 | 0,706 | 0,846 | 0,768 | 0,816 | 0,862 | 0,708 | 0,789 |
+| C2 in-context nettoyé | 0,840 | 0,865 | **0,855** | **0,705** | **0,816** | 0,771 | 0,820 | 0,813 | 0,709 | 0,778 |
+| C2 in-context nettoyé + MinT | 0,862 | 0,868 | 0,861 | 0,738 | 0,832 | **0,749** | **0,790** | **0,792** | **0,701** | **0,758** |
+| C2 in-context nettoyé + WLS-var | 0,848 | 0,872 | 0,863 | 0,719 | 0,826 | 0,764 | 0,812 | 0,808 | 0,705 | 0,772 |
+| C2 série par série nettoyé | 0,853 | 0,878 | 0,859 | 0,712 | 0,825 | 0,780 | 0,832 | 0,816 | 0,714 | 0,786 |
+| C2 série par série nettoyé + MinT | 0,872 | 0,874 | 0,866 | 0,742 | 0,838 | 0,754 | 0,799 | 0,796 | 0,706 | 0,764 |
+| C2 série par série + MinT (sans nettoyage) | 0,872 | 0,875 | 0,895 | 0,742 | 0,846 | 0,755 | 0,799 | 0,814 | 0,707 | 0,769 |
+| ETS + MinT | 0,893 | 0,896 | 0,883 | 0,781 | 0,863 | 0,763 | 0,799 | 0,794 | 0,717 | 0,768 |
+
+**Lecture.**
+
+- **Le nettoyage ne coûte rien les années sans pic** (écarts de 0,001 à 0,004) et **répare
+  2014** : MASE in-context de 0,975 à 0,855 (−12 %), État × Motif de 1,69 à 1,01.
+- **Avec un contexte nettoyé, l'in-context bat la version série par série aux 4 origines**
+  en MASE (−0,5 à −1,5 %) et le classement de la section 1 se rétablit : in-context seul
+  meilleur MASE, in-context + MinT meilleur RMSSE, chaque fois aux 4 origines.
+- **La réconciliation garde donc un rôle par-dessus l'in-context** : MinT apporte −1,1 à
+  −3,7 % de RMSSE à chaque origine, au prix de +0,3 à +4,7 % de MASE (le mécanisme
+  médiane / moyenne de la section 4).
+- **Conséquence pratique** : l'in-context est plus sensible aux anomalies que la version
+  série par série (en 2014, +6 % de MASE sans nettoyage contre −0,5 % avec). Un nettoyage
+  des pics du contexte devrait faire partie du protocole pour toute comparaison
+  in-context.
+- Incohérence au total : le nettoyage la fait remonter en 2014 (4 % à 10 %). Le pic, présent
+  dans l'État D et dans le total, « alignait » par hasard les niveaux en 2014.
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
@@ -231,7 +276,13 @@ médiane puis la moyenne des quantiles 0,1 à 0,9, et réconcilie les deux. Les 
 | **H3** — le gain se concentre aux niveaux bas | **Plutôt rejetée.** | Le gain le plus net est aux niveaux intermédiaires et croisés (État, Zone, Région, État × Motif). Au bas, MinT améliore le RMSSE mais dégrade le MASE. Au total, l'effet est instable, souvent négatif. |
 | **H4** — la réconciliation probabiliste améliore le CRPS | **Non testée.** | Le pipeline n'enregistre pas encore de quantiles ni de CRPS. |
 
-**Question centrale.** Sur 4 origines, Chronos-2 in-context **ne remplace pas** la
+**Question centrale (mise à jour après nettoyage, section 1 ter).** Avec un contexte nettoyé
+des pics isolés, Chronos-2 in-context est le meilleur modèle en MASE aux 4 origines et
+in-context + MinT le meilleur en RMSSE aux 4 origines : l'in-context ne rend pas la
+réconciliation inutile, il en devient la meilleure base. Sans nettoyage (ci-dessous), la
+conclusion était plus pessimiste.
+
+*Sans nettoyage :* sur 4 origines, Chronos-2 in-context **ne remplace pas** la
 réconciliation. Il est le meilleur en MASE 3 années sur 4, mais une seule anomalie dans
 l'historique suffit à le faire passer derrière Chronos-2 série par série + MinT, et il reste
 moins bon en RMSSE. Ses prévisions sont nettement incohérentes. La meilleure option
@@ -241,9 +292,9 @@ MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
 ## 6. Prochaines étapes proposées
 
 1. ~~Chronos-2 sur les 4 origines~~ : fait (section 1 bis).
-2. **Robustesse aux anomalies** : refaire 2014 en écrêtant les pics du contexte (par
-   exemple au-delà de 5 écarts interquartiles), pour séparer l'effet in-context de l'effet
-   « pic au dernier point ».
+2. ~~Robustesse aux anomalies~~ : fait (section 1 ter). Reste à tester la sensibilité au
+   seuil k (3, 5, 8) et à appliquer le même nettoyage à ETS et Chronos-Bolt pour une
+   comparaison équitable.
 3. **Enregistrer les quantiles** des TSFM (et pas seulement q0,5) : permet le CRPS (H4),
    la moyenne comme prévision ponctuelle, et la réconciliation probabiliste.
 4. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les

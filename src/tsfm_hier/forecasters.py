@@ -138,12 +138,35 @@ def _chronos2_mean(pipe, inputs: list[np.ndarray], h: int, batch_size: int) -> n
     return np.concatenate([m.reshape(-1, h).cpu().numpy() for m in mean], axis=0)
 
 
+def clip_outliers(Y: np.ndarray, k: float = 5.0, season: int = 12) -> np.ndarray:
+    """Replace isolated upward spikes in the context Y (n, t) by a robust baseline.
+
+    For each point, the baseline is the larger of the median of the previous 12 points and the
+    median of the same season in the previous 3 years. A point is a spike when it exceeds its
+    baseline by more than k times the mean absolute level of its series; it is then replaced
+    by the baseline. Only the model's input changes: targets and MASE/RMSSE scales do not.
+    Rows are treated independently, so a cleaned context is no longer exactly coherent.
+    """
+    t = Y.shape[1]
+    Z = Y.copy()
+    scale = np.nanmean(np.abs(Y), axis=1)
+    for j in range(season, t):
+        local = np.median(Y[:, max(0, j - 12) : j], axis=1)
+        lags = [j - season * m for m in (1, 2, 3) if j - season * m >= 0]
+        seasonal = np.median(Y[:, lags], axis=1)
+        base = np.maximum(local, seasonal)
+        spike = Y[:, j] - base > k * scale
+        Z[spike, j] = base[spike]
+    return Z
+
+
 def chronos2(
     Y: np.ndarray,
     h: int,
     model_id: str = "amazon/chronos-2",
     mode: str = "in_context",
     batch_size: int = 256,
+    clip_spikes: float | None = None,
     **_,
 ) -> BaseForecast:
     """Chronos-2 base forecasts.
@@ -153,10 +176,15 @@ def chronos2(
     the forecasts are not coherent by construction; we measure how close they get. No fitted
     values: `backtest_residuals` calls this function once per origin, so in ``in_context`` mode
     the one-step residuals are also computed in context (one (n, t) input per origin).
+
+    ``clip_spikes``: if set, isolated spikes in the context are removed first, with this k
+    (see `clip_outliers`).
     """
     if mode not in ("in_context", "univariate"):
         raise ValueError(f"unknown Chronos-2 mode: {mode!r}")
     pipe = _chronos_pipeline(model_id)
+    if clip_spikes is not None:
+        Y = clip_outliers(Y, clip_spikes)
     if mode == "in_context":
         return BaseForecast(_chronos2_mean(pipe, [Y], h, max(batch_size, Y.shape[0])))
     return BaseForecast(_chronos2_mean(pipe, list(Y), h, batch_size))
@@ -170,6 +198,13 @@ FORECASTERS = {
     "chronos_bolt_base": lambda *a, **k: chronos(*a, model_id="amazon/chronos-bolt-base", **k),
     "chronos2_in_context": lambda *a, **k: chronos2(*a, mode="in_context", **k),
     "chronos2_univariate": lambda *a, **k: chronos2(*a, mode="univariate", **k),
+    # Same models with isolated spikes removed from the context, to test robustness.
+    "chronos2_in_context_clip": lambda *a, **k: chronos2(
+        *a, mode="in_context", clip_spikes=5.0, **k
+    ),
+    "chronos2_univariate_clip": lambda *a, **k: chronos2(
+        *a, mode="univariate", clip_spikes=5.0, **k
+    ),
 }
 
 RESID_SOURCES = ("auto", "fitted", "backtest")
