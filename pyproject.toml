@@ -21,11 +21,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# uni2ts (Moirai) pins torch<2.5 and numpy~=1.26, which do not install on Python 3.12+. Its
+# runtime dependencies are listed here; install uni2ts itself with
+#   pip install --no-deps "uni2ts>=2.0"
 tsfm = [
     "torch>=2.2",
     "chronos-forecasting>=2.0",
-    "timesfm>=1.2",
-    "uni2ts>=1.2",
+    "timesfm[torch]>=3.0",
+    "gluonts",
+    "lightning>=2.0",
+    "einops",
+    "jaxtyping",
+    "hydra-core>=1.3",
+    "python-dotenv",
 ]
 dev = ["pytest>=8", "ruff>=0.5", "jupyter"]
 

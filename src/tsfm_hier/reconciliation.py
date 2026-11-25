@@ -3,6 +3,19 @@
 All methods return the reconciled forecasts  y_tilde = S @ G @ y_hat, with
 G = (S' W^-1 S)^-1 S' W^-1 for the trace-minimisation family (OLS, WLS, MinT).
 
+Top-down methods (`TD_METHODS`) only use the base forecast of the total and split it between
+the bottom series, so G has a single non-zero column:
+
+- ``td_avg_prop``  : average historical proportions, p_j = mean_t(y_jt / y_t)  (Gross & Sohl A)
+- ``td_prop_avg``  : proportions of the historical averages, p_j = sum_t y_jt / sum_t y_t  (F)
+- ``td_fcst_prop`` : forecast proportions (Athanasopoulos, Ahmed & Hyndman, 2009): going down a
+  chain of nested levels, each node gets its parent's top-down forecast times its own base
+  forecast's share among its siblings, horizon by horizon.
+
+Historical proportions come from the training panel only. Forecast proportions need a tree;
+for a grouped structure (e.g. TourismLarge: geography x purpose) `nested_levels` picks one
+chain of nested levels, by default the first one in the order of the tags.
+
 Shapes
 ------
 S      : (n, m)  summing matrix, n = all series, m = bottom-level series
@@ -11,6 +24,8 @@ resid  : (n, T)  in-sample one-step residuals (needed by WLS-var and MinT)
 """
 
 from __future__ import annotations
+
+from itertools import pairwise
 
 import numpy as np
 
@@ -82,6 +97,93 @@ def mint_shrink(
 ) -> np.ndarray:
     return S @ _projection(S, shrinkage_covariance(resid, centred=centred)) @ y_hat
 
+
+def _total_row(S: np.ndarray) -> int:
+    rows = np.flatnonzero(S.sum(axis=1) == S.shape[1])
+    if len(rows) == 0:
+        raise ValueError("top-down needs a total series (a row of S equal to one everywhere)")
+    return int(rows[0])
+
+
+def _split_total(S: np.ndarray, y_hat: np.ndarray, p: np.ndarray) -> np.ndarray:
+    return S @ (p[:, None] * y_hat[_total_row(S)][None, :])
+
+
+def td_avg_prop(S: np.ndarray, y_hat: np.ndarray, y_train: np.ndarray) -> np.ndarray:
+    """Top-down with average historical proportions, mean_t(y_jt / y_t) over the training panel.
+
+    Periods where the total is zero are skipped. The proportions sum to one by construction.
+    """
+    m = S.shape[1]
+    tot = y_train[_total_row(S)]
+    ok = tot != 0
+    p = (y_train[-m:, ok] / tot[ok]).mean(axis=1)
+    return _split_total(S, y_hat, p)
+
+
+def td_prop_avg(S: np.ndarray, y_hat: np.ndarray, y_train: np.ndarray) -> np.ndarray:
+    """Top-down with proportions of the historical averages, sum_t y_jt / sum_t y_t."""
+    m = S.shape[1]
+    p = y_train[-m:].sum(axis=1) / y_train[_total_row(S)].sum()
+    return _split_total(S, y_hat, p)
+
+
+def nested_levels(S: np.ndarray, levels: list[np.ndarray]) -> list[np.ndarray]:
+    """A chain of nested levels (row indices of S) from the total down to the bottom series.
+
+    `levels` lists candidate levels (row indices), top first. A level is kept when it
+    partitions the bottom series and each of its nodes lies inside one node of the last kept
+    level. The chain always starts at the total and ends at the bottom level of S (its last m
+    rows). For a strict hierarchy all levels are kept; for a grouped structure the result is
+    one of its trees, the one that follows the order of `levels`.
+    """
+    n, m = S.shape
+    B = S.astype(bool)
+    bottom = np.arange(n - m, n)
+    chain = [np.array([_total_row(S)])]
+    for lev in [*levels, bottom]:
+        lev = np.asarray(lev)
+        if len(lev) <= len(chain[-1]):
+            continue
+        if not np.array_equal(B[lev].sum(axis=0), np.ones(m)):
+            continue  # not a partition of the bottom series
+        inside = (B[lev][:, None, :] <= B[chain[-1]][None, :, :]).all(axis=2)
+        if (inside.sum(axis=1) == 1).all():
+            chain.append(lev)
+    if not np.array_equal(np.sort(chain[-1]), bottom):
+        raise ValueError("the bottom level of S is not nested in the chain")
+    return chain
+
+
+def td_fcst_prop(S: np.ndarray, y_hat: np.ndarray, chain: list[np.ndarray]) -> np.ndarray:
+    """Top-down with forecast proportions along `chain` (see `nested_levels`).
+
+    Matches hierarchicalforecast's TopDown("forecast_proportions") for non-negative base
+    forecasts. Negative base forecasts are set to zero before taking shares (a negative share
+    has no meaning); siblings whose forecasts are all zero share their parent equally.
+    """
+    n, m = S.shape
+    B = S.astype(bool)
+    top = np.zeros((n, y_hat.shape[1]))
+    top[chain[0]] = y_hat[chain[0]]
+    for parents, children in pairwise(chain):
+        inside = (B[children][:, None, :] <= B[parents][None, :, :]).all(axis=2)
+        parent_of = parents[inside.argmax(axis=1)]
+        pos = np.clip(y_hat[children], 0.0, None)
+        for p in parents:
+            kids = children[parent_of == p]
+            share = pos[parent_of == p]
+            tot = share.sum(axis=0)
+            share = np.where(tot > 0, share / np.where(tot > 0, tot, 1.0), 1.0 / len(kids))
+            top[kids] = share * top[p]
+    return S @ top[n - m :]
+
+
+TD_METHODS = {
+    "td_avg_prop": td_avg_prop,
+    "td_prop_avg": td_prop_avg,
+    "td_fcst_prop": td_fcst_prop,
+}
 
 METHODS = {
     "bu": bottom_up,
