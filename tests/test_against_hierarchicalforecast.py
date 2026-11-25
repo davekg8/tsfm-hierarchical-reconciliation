@@ -41,3 +41,27 @@ def test_matches_hierarchicalforecast(name):
     else:
         ours = fn(S, y_hat)
     np.testing.assert_allclose(ours, ref, rtol=1e-5, atol=1e-6)
+
+
+TD_CASES = {
+    "td_avg_prop": "average_proportions",
+    "td_prop_avg": "proportion_averages",
+    "td_fcst_prop": "forecast_proportions",
+}
+
+
+@pytest.mark.parametrize("name", list(TD_CASES))
+def test_top_down_matches_hierarchicalforecast(name):
+    from test_reconciliation import CHAIN
+
+    from tsfm_hier.reconciliation import TD_METHODS
+
+    rng = np.random.default_rng(2)
+    y_insample = S @ rng.gamma(5, 2, size=(4, 60))
+    y_hat = rng.gamma(20, 2, size=(7, 6))  # positive, unlike the shared-structure cases
+    tags = {"total": np.array([0]), "mid": np.array([1, 2]), "bottom": np.arange(3, 7)}
+    ref = hf.TopDown(method=TD_CASES[name]).fit_predict(
+        S=S, y_hat=y_hat, y_insample=y_insample, tags=tags
+    )["mean"]
+    extra = CHAIN if name == "td_fcst_prop" else y_insample
+    np.testing.assert_allclose(TD_METHODS[name](S, y_hat, extra), ref, rtol=1e-6, atol=1e-8)

@@ -18,9 +18,10 @@ from .coherence import relative_incoherence
 from .data import load
 from .forecasters import FORECASTERS, BaseForecast, base_forecast
 from .metrics import mase, rmsse
-from .reconciliation import METHODS
+from .reconciliation import METHODS, TD_METHODS, nested_levels
 
 NEEDS_RESID = {"wls_var", "mint_shrink"}
+NEEDS_HISTORY = {"td_avg_prop", "td_prop_avg"}
 
 
 def to_panel(Y_df: pd.DataFrame, order) -> tuple[np.ndarray, pd.DatetimeIndex]:
@@ -28,9 +29,29 @@ def to_panel(Y_df: pd.DataFrame, order) -> tuple[np.ndarray, pd.DatetimeIndex]:
     return wide.to_numpy(dtype=float), pd.DatetimeIndex(wide.columns)
 
 
-def reconcile(method: str, S: np.ndarray, base: BaseForecast) -> np.ndarray:
+def td_chain(S: np.ndarray, ids, tags, levels=None) -> list[np.ndarray]:
+    """Chain of nested levels for `td_fcst_prop`, from the tags (or the `levels` named)."""
+    pos = {u: i for i, u in enumerate(ids)}
+    names = list(tags) if levels is None else list(levels)
+    return nested_levels(S, [np.array([pos[u] for u in tags[k]]) for k in names])
+
+
+def reconcile(
+    method: str,
+    S: np.ndarray,
+    base: BaseForecast,
+    y_train: np.ndarray | None = None,
+    chain: list[np.ndarray] | None = None,
+) -> np.ndarray:
+    """Reconciled forecasts. Top-down needs the training panel (historical proportions) or
+    the chain of nested levels (forecast proportions)."""
     if method == "none":
         return base.mean
+    if method in TD_METHODS:
+        extra = y_train if method in NEEDS_HISTORY else chain
+        if extra is None:
+            raise ValueError(f"{method} needs {'y_train' if method in NEEDS_HISTORY else 'chain'}")
+        return TD_METHODS[method](S, base.mean, extra)
     fn = METHODS[method]
     return fn(S, base.mean, base.resid) if method in NEEDS_RESID else fn(S, base.mean)
 
@@ -71,6 +92,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
     freq = pd.infer_freq(dates)
     rcfg = {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
+    chain = td_chain(S, ids, tags, cfg.get("td_levels"))
 
     out = Path(out_dir) / cfg["dataset"]
     (out / "cache").mkdir(parents=True, exist_ok=True)
@@ -129,7 +151,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
                 )
 
             for method in cfg["reconciliation"]:
-                y_pred = reconcile(method, S, base)
+                y_pred = reconcile(method, S, base, y_train, chain)
                 res = evaluate(y_pred, y_test, y_train, season, ids, tags)
                 res.insert(0, "origin", k)
                 res.insert(0, "method", method)

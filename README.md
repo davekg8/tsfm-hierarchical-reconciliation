@@ -21,9 +21,9 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 |---|---|
 | Jeux de données | Tourism (Australian), Labour, Traffic, M5 (Walmart), Wiki2 |
 | Modèles de base | Naive saisonnier, ETS, ARIMA (statsforecast) |
-| TSFM (zero-shot) | Chronos-Bolt, TimesFM, Moirai, Lag-Llama (+ fine-tuning léger en option) |
-| Concurrent in-context | Chronos-2, hiérarchie entière en une entrée multivariée (attention de groupe) |
-| Réconciliation | Aucune, Bottom-Up, Top-Down, OLS, WLS (struct / var), MinT (shrink), ERM |
+| TSFM (zero-shot) | Chronos-Bolt, TimesFM 2.5, TimesFM 3.0, Moirai 2.0 (Lag-Llama, fine-tuning léger en option) |
+| Concurrent in-context | Chronos-2 et TimesFM 3.0, hiérarchie entière en une entrée multivariée (attention entre séries) |
+| Réconciliation | Aucune, Bottom-Up, Top-Down (proportions historiques ×2, proportions des prévisions), OLS, WLS (struct / var), MinT (shrink), ERM |
 | Métriques ponctuelles | MASE, RMSSE, sMAPE par niveau ; score relatif vs base |
 | Métriques probabilistes | CRPS, scaled CRPS, couverture des intervalles 80 % / 95 % |
 | Cohérence | Norme de l'écart `‖ŷ − S·G·ŷ‖` relative, par niveau |
@@ -42,7 +42,8 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 ├── scripts/            # points d'entrée CLI
 ├── src/tsfm_hier/      # code du projet
 │   ├── data.py             # chargement des hiérarchies (matrice S, tags)
-│   ├── reconciliation.py   # BU, OLS, WLS, MinT (implémentation de référence)
+│   ├── forecasters.py      # ETS, ARIMA, Chronos, Chronos-2, TimesFM, Moirai, nettoyage des pics
+│   ├── reconciliation.py   # BU, Top-Down, OLS, WLS, MinT (implémentation de référence)
 │   ├── coherence.py        # mesures d'incohérence
 │   └── metrics.py          # MASE, RMSSE, CRPS
 └── tests/
@@ -50,13 +51,14 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 
 ## Démarrage
 
-Python 3.10 ou plus récent (testé en 3.12 en local et en 3.13 sur Colab ; l'extra `[tsfm]` complet, avec TimesFM et uni2ts, peut exiger une version plus ancienne). Avec [uv](https://docs.astral.sh/uv/) :
+Python 3.10 ou plus récent (testé en 3.12 en local et en 3.13 sur Colab). `uni2ts` (Moirai) épingle `torch<2.5` et `numpy~=1.26`, incompatibles avec Python 3.12+ : l'extra `[tsfm]` installe ses dépendances utiles, et `uni2ts` lui-même s'installe avec `--no-deps` (dernière ligne). Avec [uv](https://docs.astral.sh/uv/) :
 
 ```powershell
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 uv pip install --python .venv\Scripts\python.exe torch --index-url https://download.pytorch.org/whl/cu126
 uv pip install --python .venv\Scripts\python.exe -e ".[tsfm]"
+uv pip install --python .venv\Scripts\python.exe --no-deps "uni2ts>=2.0"
 .venv\Scripts\python -m pytest
 ```
 
@@ -65,6 +67,7 @@ Lancer une expérience :
 ```powershell
 python scripts/run_experiment.py --config configs/tourism_chronos.yaml
 python scripts/run_experiment.py --config configs/tourism_chronos_rolling.yaml  # 4 origines
+python scripts/run_experiment.py --config configs/tourism_tsfm_zoo.yaml  # TimesFM, Moirai, Top-Down (GPU conseillé)
 ```
 
 Tests appariés de significativité (Diebold-Mariano, Wilcoxon, bootstrap, Friedman / Nemenyi / MCB, correction de Holm), à partir du cache de prévisions d'une config qui a déjà tourné (environ 1 h sur 4 cœurs CPU pour `tourism_significance.yaml`) :

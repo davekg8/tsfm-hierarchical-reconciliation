@@ -92,8 +92,10 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
     captured = []
     real_reconcile = experiment.reconcile
 
-    def spy_reconcile(method, S_, base):
-        y = real_reconcile(method, S_, base)
+    def spy_reconcile(method, S_, base, y_train=None, chain=None):
+        # Top-down's historical proportions only see the training panel of the origin.
+        assert y_train.shape[1] in (54, 48, 42)
+        y = real_reconcile(method, S_, base, y_train, chain)
         captured.append((method, y))
         return y
 
@@ -107,7 +109,17 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
         "origin_step": 6,
         "models": ["seasonal_naive", "fake_tsfm"],
         "residuals": {"source": "auto", "n_resid": 12},
-        "reconciliation": ["none", "bu", "ols", "wls_struct", "wls_var", "mint_shrink"],
+        "reconciliation": [
+            "none",
+            "bu",
+            "ols",
+            "wls_struct",
+            "wls_var",
+            "mint_shrink",
+            "td_avg_prop",
+            "td_prop_avg",
+            "td_fcst_prop",
+        ],
     }
     df = experiment.run(cfg, data_dir=str(tmp_path), out_dir=str(tmp_path))
 
@@ -119,7 +131,7 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
     assert calls == expected
 
     assert set(df["origin"]) == {0, 1, 2}
-    assert len(df) == 2 * 3 * 6 * (len(tags) + 1)
+    assert len(df) == 2 * 3 * 9 * (len(tags) + 1)
     assert df[["mase", "rmsse"]].notna().all().all()
     for method, y in captured:
         if method != "none":

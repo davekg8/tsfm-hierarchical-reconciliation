@@ -25,6 +25,15 @@ Chronos-2 runs in two modes:
 - ``in_context``: the whole hierarchy (all n series, every level) is passed as a single
   multivariate input, so group attention lets every series see all the others. This is the
   "in-context" route to coherence that the project compares with a posteriori reconciliation.
+
+Other foundation models, all zero-shot and all reduced to their median (q0.5) forecast like
+Chronos, so that every model is compared at the same point forecast:
+
+- TimesFM 2.5 (``google/timesfm-2.5-200m-pytorch``), series by series;
+- TimesFM 3.0 (``google/timesfm-3.0-pytorch``), series by series or in context: like
+  Chronos-2, it accepts a multivariate input and its variate attention lets every series of
+  the hierarchy see the others;
+- Moirai 2.0 (``Salesforce/moirai-2.0-R-small``, package ``uni2ts``), series by series.
 """
 
 from __future__ import annotations
@@ -138,6 +147,119 @@ def _chronos2_mean(pipe, inputs: list[np.ndarray], h: int, batch_size: int) -> n
     return np.concatenate([m.reshape(-1, h).cpu().numpy() for m in mean], axis=0)
 
 
+def _device() -> str:
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+_TIMESFM_CACHE: dict[str, object] = {}
+
+
+def _timesfm25(model_id: str, batch_size: int):
+    key = f"{model_id}|{batch_size}"
+    if key not in _TIMESFM_CACHE:
+        import timesfm
+
+        model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(model_id)
+        # Settings recommended by the TimesFM 2.5 README. Contexts longer than max_context are
+        # cut to their last max_context points; horizons up to max_horizon.
+        model.compile(
+            timesfm.ForecastConfig(
+                max_context=1024,
+                max_horizon=256,
+                normalize_inputs=True,
+                use_continuous_quantile_head=True,
+                force_flip_invariance=True,
+                infer_is_positive=True,
+                fix_quantile_crossing=True,
+                per_core_batch_size=batch_size,
+            )
+        )
+        _TIMESFM_CACHE[key] = model
+    return _TIMESFM_CACHE[key]
+
+
+def _timesfm3(model_id: str, batch_size: int):
+    key = f"{model_id}|{batch_size}"
+    if key not in _TIMESFM_CACHE:
+        import timesfm
+
+        _TIMESFM_CACHE[key] = timesfm.TimesFM3Forecaster.from_pretrained(
+            model_id, device=_device(), per_core_batch_size=batch_size
+        )
+    return _TIMESFM_CACHE[key]
+
+
+def timesfm(
+    Y: np.ndarray,
+    h: int,
+    version: str = "2.5",
+    mode: str = "univariate",
+    model_id: str | None = None,
+    batch_size: int = 64,
+    **_,
+) -> BaseForecast:
+    """Zero-shot TimesFM median forecasts (point forecast = q0.5 in both versions).
+
+    ``version="2.5"``: univariate only. ``version="3"``: ``univariate`` or ``in_context``; in
+    context the whole panel Y (n, t), in the order of S, is one multivariate input, as for
+    Chronos-2. No fitted values: residuals come from `backtest_residuals`.
+    """
+    if mode not in ("in_context", "univariate"):
+        raise ValueError(f"unknown TimesFM mode: {mode!r}")
+    if version == "2.5":
+        if mode != "univariate":
+            raise ValueError("TimesFM 2.5 is univariate only")
+        model = _timesfm25(model_id or "google/timesfm-2.5-200m-pytorch", batch_size)
+        point, _ = model.forecast(horizon=h, inputs=[np.asarray(y, dtype=np.float32) for y in Y])
+        return BaseForecast(np.asarray(point, dtype=float)[:, :h])
+    if version == "3":
+        model = _timesfm3(model_id or "google/timesfm-3.0-pytorch", batch_size)
+        if mode == "in_context":
+            out = next(iter(model.predict_batch([Y.astype(np.float32)], horizon=h)))
+            return BaseForecast(np.asarray(out.forecast, dtype=float).reshape(-1, h))
+        outs = model.predict_batch([y.astype(np.float32) for y in Y], horizon=h)
+        return BaseForecast(np.stack([np.asarray(o.forecast, dtype=float)[:h] for o in outs]))
+    raise ValueError(f"unknown TimesFM version: {version!r}")
+
+
+_MOIRAI_CACHE: dict[str, object] = {}
+
+
+def moirai2(
+    Y: np.ndarray,
+    h: int,
+    model_id: str = "Salesforce/moirai-2.0-R-small",
+    batch_size: int = 256,
+    **_,
+) -> BaseForecast:
+    """Zero-shot Moirai 2.0 median forecasts, series by series (Moirai 2.0 is univariate).
+
+    The context length is set to the length of Y, so no padding is added. No fitted values:
+    residuals come from `backtest_residuals`.
+    """
+    from uni2ts.model.moirai2 import Moirai2Forecast, Moirai2Module
+
+    if model_id not in _MOIRAI_CACHE:
+        _MOIRAI_CACHE[model_id] = Moirai2Module.from_pretrained(model_id)
+    module = _MOIRAI_CACHE[model_id]
+    model = Moirai2Forecast(
+        module=module,
+        prediction_length=h,
+        context_length=Y.shape[1],
+        target_dim=1,
+        feat_dynamic_real_dim=0,
+        past_feat_dynamic_real_dim=0,
+    ).to(_device())
+    q = list(module.quantile_levels).index(0.5)
+    out = []
+    for i in range(0, Y.shape[0], batch_size):
+        pred = model.predict([y.astype(np.float32) for y in Y[i : i + batch_size]])
+        out.append(pred[:, q, :h])  # (batch, quantiles, h)
+    return BaseForecast(np.concatenate(out, axis=0).astype(float))
+
+
 def clip_outliers(Y: np.ndarray, k: float = 5.0, season: int = 12) -> np.ndarray:
     """Replace isolated upward spikes in the context Y (n, t) by a robust baseline.
 
@@ -226,9 +348,21 @@ FORECASTERS = {
     "chronos2_univariate_clip": lambda *a, **k: chronos2(
         *a, mode="univariate", clip_spikes=5.0, **k
     ),
+    "timesfm25": lambda *a, **k: timesfm(*a, version="2.5", **k),
+    "timesfm3_univariate": lambda *a, **k: timesfm(*a, version="3", mode="univariate", **k),
+    "timesfm3_in_context": lambda *a, **k: timesfm(*a, version="3", mode="in_context", **k),
+    "moirai2_small": moirai2,
 }
 # Every base model with a cleaned context, for a fair comparison with chronos2_*_clip.
-for _name in ("seasonal_naive", "ets", "chronos_bolt_small"):
+for _name in (
+    "seasonal_naive",
+    "ets",
+    "chronos_bolt_small",
+    "timesfm25",
+    "timesfm3_univariate",
+    "timesfm3_in_context",
+    "moirai2_small",
+):
     FORECASTERS[f"{_name}_clip"] = with_clipped_context(FORECASTERS[_name])
 
 RESID_SOURCES = ("auto", "fitted", "backtest")

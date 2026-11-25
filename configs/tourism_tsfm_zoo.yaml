@@ -1,0 +1,83 @@
+# Le résultat de tourism_12origins.yaml tient-il avec d'autres modèles de fondation, et face à
+# Top-Down ?
+#
+# Même protocole que tourism_12origins.yaml (12 origines espacées de 12 mois, tests 2005 à 2016,
+# 36 résidus à un pas par backtest, nettoyage des pics k = 5 pour tous les modèles), avec :
+#   - TimesFM 2.5 (google/timesfm-2.5-200m-pytorch), série par série ;
+#   - TimesFM 3.0 (google/timesfm-3.0-pytorch), série par série et in-context (toute la
+#     hiérarchie en une entrée multivariée, comme Chronos-2 in-context) ;
+#   - Moirai 2.0 small (Salesforce/moirai-2.0-R-small), série par série ;
+#   - les références de tourism_12origins.yaml (le cache commun sur Drive est réutilisé) ;
+#   - Top-Down : proportions historiques moyennes (td_avg_prop), proportions des moyennes
+#     historiques (td_prop_avg) et proportions des prévisions (td_fcst_prop), le long de la
+#     hiérarchie géographique Pays > État > Zone > Région > Région x Motif (ordre des tags).
+#
+# Tous les modèles de fondation sont réduits à leur médiane (q0.5), comme Chronos.
+# Sur CPU le run complet prend plusieurs heures (TimesFM 2.5 : ~1 min par appel sur 4 cœurs) :
+# à lancer sur Colab GPU (notebooks/colab_run.ipynb). En local :
+#   python scripts/run_experiment.py   --config configs/tourism_tsfm_zoo.yaml
+#   python scripts/significance_tests.py --config configs/tourism_tsfm_zoo.yaml
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 12
+origin_step: 12
+models:
+  # Références (déjà calculées par tourism_12origins.yaml)
+  - seasonal_naive_clip
+  - ets_clip
+  - chronos2_in_context_clip
+  # Nouveaux modèles de fondation, avec et sans nettoyage des pics
+  - timesfm25
+  - timesfm25_clip
+  - timesfm3_univariate
+  - timesfm3_univariate_clip
+  - timesfm3_in_context
+  - timesfm3_in_context_clip
+  - moirai2_small
+  - moirai2_small_clip
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+# Chaîne de niveaux emboîtés pour td_fcst_prop. Par défaut, l'ordre des tags (géographie
+# d'abord). Pour passer par le motif d'abord :
+# td_levels: [Country/Purpose, Country/State/Purpose, Country/State/Zone/Purpose]
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  pairs:
+    # Les autres TSFM face à ETS et à Chronos-2 in-context, sans puis avec MinT
+    - [timesfm3_in_context_clip/none, ets_clip/none]
+    - [timesfm25_clip/none, ets_clip/none]
+    - [moirai2_small_clip/none, ets_clip/none]
+    - [timesfm3_in_context_clip/none, chronos2_in_context_clip/none]
+    - [timesfm3_in_context_clip/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm25_clip/mint_shrink, ets_clip/mint_shrink]
+    - [moirai2_small_clip/mint_shrink, ets_clip/mint_shrink]
+    # L'in-context de TimesFM 3 aide-t-il, comme celui de Chronos-2 ?
+    - [timesfm3_in_context_clip/none, timesfm3_univariate_clip/none]
+    # MinT apporte-t-il encore un gain sur chaque TSFM ?
+    - [timesfm25_clip/mint_shrink, timesfm25_clip/none]
+    - [timesfm3_in_context_clip/mint_shrink, timesfm3_in_context_clip/none]
+    - [moirai2_small_clip/mint_shrink, moirai2_small_clip/none]
+    # Top-Down (proportions des prévisions) face à MinT et à Bottom-Up
+    - [chronos2_in_context_clip/td_fcst_prop, chronos2_in_context_clip/mint_shrink]
+    - [timesfm3_in_context_clip/td_fcst_prop, timesfm3_in_context_clip/mint_shrink]
+    - [ets_clip/td_fcst_prop, ets_clip/mint_shrink]
+    - [chronos2_in_context_clip/td_fcst_prop, chronos2_in_context_clip/bu]
+  ranking:
+    models: [seasonal_naive_clip, ets_clip, chronos2_in_context_clip, timesfm25_clip,
+             timesfm3_univariate_clip, timesfm3_in_context_clip, moirai2_small_clip]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

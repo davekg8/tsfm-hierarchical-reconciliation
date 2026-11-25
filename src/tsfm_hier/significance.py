@@ -37,7 +37,7 @@ import pandas as pd
 from scipy import stats
 
 from .data import load
-from .experiment import origins, reconcile, to_panel
+from .experiment import origins, reconcile, td_chain, to_panel
 from .forecasters import BaseForecast
 
 
@@ -65,6 +65,7 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
     cache = Path(out_dir) / cfg["dataset"] / "cache"
     methods = methods or cfg["reconciliation"]
+    chain = td_chain(S, ids, tags, cfg.get("td_levels"))
 
     scales = [_scales(Y[:, :c], season) for c in cutoffs]
     losses = {}
@@ -80,7 +81,7 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
             a = np.empty((len(cutoffs), len(ids), h))
             q = np.empty_like(a)
             for k, (c, base) in enumerate(zip(cutoffs, bases)):
-                err = Y[:, c : c + h] - reconcile(method, S, base)
+                err = Y[:, c : c + h] - reconcile(method, S, base, Y[:, :c], chain)
                 s1, s2 = scales[k]
                 a[k] = np.abs(err) / s1[:, None]
                 q[k] = err**2 / s2[:, None]
