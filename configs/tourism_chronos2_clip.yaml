@@ -1,0 +1,26 @@
+# Robustesse de Chronos-2 aux pics isolés : mêmes 4 origines que tourism_chronos2_rolling.yaml,
+# avec et sans nettoyage des pics du contexte (clip_outliers, k = 5, environ 0,85 % des points).
+# Motivation : en 2014 (pic ×10 en décembre 2013 sur DOth / DAOth), l'in-context s'effondre.
+# Seul le contexte donné au modèle est nettoyé ; cibles et échelles MASE/RMSSE sont inchangées.
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 4
+origin_step: 12
+models:
+  - ets
+  - chronos2_univariate
+  - chronos2_in_context
+  - chronos2_univariate_clip
+  - chronos2_in_context_clip
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42

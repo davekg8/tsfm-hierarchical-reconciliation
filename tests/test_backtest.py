@@ -172,3 +172,16 @@ def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
     assert used == "backtest"
     assert shapes == [[(7, T)]] + [[(7, t)] for t in range(T - 5, T)]
     assert np.allclose(base.resid, Y[:, -5:] - Y[:, -6:-1])
+
+
+def test_clip_outliers_removes_isolated_spike_only():
+    from tsfm_hier.forecasters import clip_outliers
+
+    rng = np.random.default_rng(0)
+    months = np.arange(60)
+    Y = 100 + 30 * np.sin(2 * np.pi * months / 12) + 5 * rng.standard_normal((3, 60))
+    Y[1, -1] = 1500.0  # isolated spike at the last observed point
+    Z = clip_outliers(Y, k=5.0)
+    assert Z[1, -1] < 200
+    np.testing.assert_array_equal(Z[:, :-1], Y[:, :-1])
+    np.testing.assert_array_equal(Z[[0, 2]], Y[[0, 2]])
