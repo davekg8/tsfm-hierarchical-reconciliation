@@ -1,0 +1,30 @@
+# Nettoyage des pics isolés pour toutes les bases (comparaison équitable avec chronos2_*_clip).
+# Mêmes 4 origines que tourism_chronos2_clip.yaml ; chaque modèle existe avec et sans nettoyage
+# du contexte (clip_outliers, k = 5). Résidus ajustés (ETS, naïf) mesurés sur la série brute.
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 4
+origin_step: 12
+models:
+  - seasonal_naive
+  - seasonal_naive_clip
+  - ets
+  - ets_clip
+  - chronos_bolt_small
+  - chronos_bolt_small_clip
+  - chronos2_univariate
+  - chronos2_univariate_clip
+  - chronos2_in_context
+  - chronos2_in_context_clip
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
