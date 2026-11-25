@@ -67,6 +67,13 @@ python scripts/run_experiment.py --config configs/tourism_chronos.yaml
 python scripts/run_experiment.py --config configs/tourism_chronos_rolling.yaml  # 4 origines
 ```
 
+Tests appariés de significativité (Diebold-Mariano, Wilcoxon, bootstrap, Friedman / Nemenyi / MCB, correction de Holm), à partir du cache de prévisions d'une config qui a déjà tourné (environ 1 h sur 4 cœurs CPU pour `tourism_significance.yaml`) :
+
+```powershell
+python scripts/run_experiment.py --config configs/tourism_significance.yaml
+python scripts/significance_tests.py --config configs/tourism_significance.yaml
+```
+
 Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipynb) (badge « Open in Colab » ci-dessus) lance les configs Chronos-2 in-context et à origines glissantes sur un GPU Colab, avec données, cache et résultats sur Google Drive. Le dépôt étant privé, il faut un secret Colab `GITHUB_TOKEN` (token fine-grained en lecture seule sur ce dépôt) pour le clone, et autoriser l'accès GitHub privé dans Colab pour que le badge ouvre le notebook.
 
 ## Références clés

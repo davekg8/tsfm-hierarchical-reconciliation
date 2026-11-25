@@ -25,6 +25,14 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Tests appariés (section 1 quinquies).** L'avance en MASE de Chronos-2 in-context nettoyé
+  sur ETS nettoyé (−2,1 %) est significative à travers les séries (60 % des séries, Wilcoxon
+  p = 4·10⁻⁹ après Holm), mais pas à travers les 4 années (Diebold-Mariano non
+  significatif). En RMSSE, Chronos-2 in-context + MinT et ETS + MinT sont statistiquement
+  indiscernables (−0,25 %, IC [−1,0 ; +0,5] %). MinT améliore significativement le RMSSE
+  des deux modèles (−2,6 % et −1,0 %). Le gain du nettoyage n'est pas significatif (une
+  poignée de séries en 2014). 4 origines suffisent pour la dimension séries, pas pour la
+  dimension temporelle.
 - **Comparaison équitable (section 1 quater).** Avec le même nettoyage pour tous, ETS en
   profite autant que Chronos-2 (−4 % de MASE). Chronos-2 in-context nettoyé reste le
   meilleur en MASE aux 4 origines, mais avec 2 % d'avance sur ETS nettoyé au lieu de 6 %.
@@ -88,7 +96,7 @@ identique, au chiffre près, à la campagne in-context (même cache).
   égalité avec Chronos-2 série par série + MinT (0,846), RMSSE moins bon (0,789 contre 0,769).
   Le meilleur compromis global est **in-context + WLS-var** (MASE 0,843, RMSSE 0,780), mais
   les écarts entre les quatre premières lignes restent de l'ordre de 1 à 3 %, à confirmer
-  par des tests appariés.
+  par des tests appariés (faits : section 1 quinquies).
 - **Incohérence au total** : 4 à 12 % pour l'in-context selon l'origine, 6 à 16 % pour
   Chronos-2 série par série, 1,5 à 5 % pour ETS. Le constat de la section 2 tient.
 
@@ -176,11 +184,145 @@ erreurs, pics compris.
   aux anomalies, pas seulement de la qualité de prévision.
 - **En RMSSE, la meilleure option est une égalité** : Chronos-2 in-context nettoyé + MinT
   (0,758) et ETS nettoyé + MinT (0,760), le premier devant 3 années sur 4 avec des écarts de
-  0,3 à 1,1 %. Sans tests appariés, on ne peut pas les départager.
+  0,3 à 1,1 %. Les tests appariés (section 1 quinquies) confirment l'égalité.
 - **La réconciliation garde le même profil** pour tous les modèles nettoyés : MinT améliore
   le RMSSE (−1 à −4 %) et dégrade un peu le MASE (+0,8 à +2 %).
 - Conséquence pour le protocole : **tous les modèles doivent recevoir le même nettoyage**,
   sinon on mesure surtout la robustesse aux anomalies.
+
+## 1 quinquies. Les écarts sont-ils significatifs ? Tests appariés
+
+Script : [`scripts/significance_tests.py`](../../../scripts/significance_tests.py), module
+[`src/tsfm_hier/significance.py`](../../../src/tsfm_hier/significance.py), config
+[`tourism_significance.yaml`](../../../configs/tourism_significance.yaml) (mêmes prévisions
+que la section 1 quater, régénérées sur CPU le 25/11/2026, chiffres identiques). Tables
+complètes : [`data/significance/`](data/significance/) (`pairwise.csv` : 7 paires × 2
+métriques × 9 niveaux, `ranks.csv`, `friedman.csv`).
+
+### Qu'est-ce qu'un test apparié ? (version simple)
+
+Tous les modèles sont jugés sur exactement les mêmes séries, les mêmes mois et les mêmes
+années. Plutôt que de comparer deux moyennes (0,816 contre 0,834), on regarde la différence
+d'erreur **cas par cas** : c'est ce qu'on appelle « apparier », comme comparer deux coureurs
+sur le même parcours. La question devient : cette différence est-elle trop régulière pour
+venir du hasard ? Un modèle qui gagne de peu mais presque partout est significativement
+meilleur. Un modèle qui gagne gros sur quelques séries et perd ailleurs ne l'est pas, même
+avec une meilleure moyenne.
+
+### Version technique
+
+Pour une paire (A, B), on définit pour chaque origine o, série i et pas t la différence de
+perte mise à l'échelle comme le MASE et le RMSSE :
+
+- MASE : d = |e_A| / s1_i − |e_B| / s1_i, avec s1_i = moyenne |y_t − y_{t−12}| sur l'apprentissage ;
+- RMSSE : d = e_A² / s2_i − e_B² / s2_i, avec s2_i = moyenne (y_t − y_{t−12})².
+
+H0 : les deux méthodes ont la même perte espérée, E[d] = 0. Chaque test a une faiblesse
+différente, d'où quatre tests.
+
+1. **Diebold-Mariano (DM, dimension temporelle).** On fait la moyenne de d sur les séries
+   d'un niveau pour chacun des T = 48 mois cibles (4 origines × 12 pas) :
+   d̄_t = (1/n) Σ_i d_{i,t}. On calcule DM = d̄ / √(V̂/T), où V̂ est la variance de long
+   terme de Newey-West (noyau de Bartlett, retard h − 1 = 11). On applique la correction de
+   Harvey-Leybourne-Newbold, √((T + 1 − 2h + h(h−1)/T) / T), puis on compare à une loi de
+   Student t(T − 1). En moyennant d'abord sur les séries, on respecte la dépendance entre
+   séries d'une même hiérarchie (le total est la somme du bas). **Limite** : 48 points très
+   corrélés, c'est peu. En simulation (test unitaire `test_dm_size_and_power`), ce test
+   rejette H0 à tort environ 16 % du temps au lieu de 5 %.
+2. **DM par blocs.** On prend la même série d̄_t, mais la variance vient des 4 moyennes par
+   origine (batch means) : t = m̄ / (s_m / √4) suit une loi t(3). Ce test garde bien son
+   niveau de 5 %, mais il a très peu de puissance : avec 4 années, seul un écart énorme et
+   de même signe chaque année peut passer.
+3. **Wilcoxon signé (dimension séries).** L'unité est la série, avec sa métrique moyennée
+   sur les 4 origines. On classe les |Δ_i| et on somme les rangs des Δ_i positifs (statistique
+   W). Le test n'exige pas la normalité, mais il **suppose les séries indépendantes**, ce qui
+   est optimiste dans une hiérarchie. On donne aussi la part des séries où A bat B.
+4. **Bootstrap à deux voies.** On tire avec remise n séries et 4 origines (chaque origine
+   reste un bloc de 12 mois), puis on recalcule le ratio métrique(A) / métrique(B),
+   2 000 fois. On en tire l'intervalle percentile à 95 % et une p-valeur
+   p = 2 min(P*(r ≥ 1), P*(r ≤ 1)). C'est un compromis : la variabilité entre années est
+   prise en compte, la dépendance entre séries ne l'est toujours pas.
+
+**Classement de plusieurs méthodes à la fois.** On compare 10 candidats (5 modèles nettoyés,
+chacun sans réconciliation et avec MinT). Sur chaque série, on les classe du 1er au 10e, puis
+on calcule le rang moyen R̄_j. Le test de Friedman vérifie que les rangs ne sont pas tous
+égaux. Ensuite, deux méthodes diffèrent selon Nemenyi si |R̄_j − R̄_k| > CD, avec
+CD = q_{0,05; k; ∞} / √2 · √(k(k+1) / (6N)). Pour k = 10 et N = 555, CD = 0,575. Le **MCB**
+(multiple comparisons with the best) retient comme « aussi bon que le meilleur » toute
+méthode dont l'intervalle R̄_j ± CD/2 recoupe celui de la meilleure.
+
+**Comparaisons multiples.** On fait 63 tests par type de test et par métrique (7 paires ×
+9 niveaux). Avec un seuil de 5 % chacun, on obtiendrait 3 faux positifs en moyenne. On
+applique donc la **correction de Holm** : on trie les p-valeurs, on multiplie la plus petite
+par 63, la suivante par 62, et ainsi de suite, en imposant la monotonie. La probabilité d'au
+moins un faux positif dans la famille reste ainsi ≤ 5 %. Toutes les p-valeurs citées
+ci-dessous sont ajustées, sauf mention « brute ».
+
+### Résultats, toutes séries (555), moyenne des 4 origines
+
+| Comparaison (A contre B) | Métrique | Écart A/B | IC 95 % bootstrap | Séries où A gagne | Wilcoxon (Holm) | DM HAC (Holm) | DM blocs (brute) |
+|---|---|---|---|---|---|---|---|
+| C2 in-context nettoyé contre ETS nettoyé | MASE | **−2,1 %** | [−4,9 ; −0,2] % | 60 % | **4·10⁻⁹** | 1 | 0,17 |
+| | RMSSE | +1,3 % | [−0,2 ; +2,6] % | 37 % | **1·10⁻⁶ (ETS meilleur)** | 0,09 | 0,04 |
+| C2 in-context nettoyé + MinT contre ETS nettoyé + MinT | MASE | −1,1 % | [−2,4 ; 0,0] % | 59 % | **4·10⁻⁶** | 1 | 0,11 |
+| | RMSSE | **−0,25 %** | [−1,0 ; +0,5] % | 51 % | 1 | 1 | 0,31 |
+| C2 in-context nettoyé contre C2 série par série nettoyé | MASE | −1,1 % | [−1,6 ; −0,5] % | 58 % | **3·10⁻⁸** | **0,002** | 0,03 |
+| | RMSSE | −0,9 % | [−1,4 ; −0,4] % | 57 % | **4·10⁻⁶** | 0,10 | 0,04 |
+| C2 in-context nettoyé contre Chronos-Bolt nettoyé | MASE | −4,0 % | [−5,9 ; −2,5] % | 69 % | **2·10⁻²⁷** | **2·10⁻⁹** | 0,01 |
+| C2 in-context nettoyé contre non nettoyé | MASE | −3,5 % | [−12,3 ; +0,3] % | 46 % | 1 | 1 | 0,40 |
+| C2 in-context nettoyé : MinT contre aucune | MASE | +1,9 % | [+0,1 ; +4,1] % | 45 % | **0,02** (MinT pire) | 1 | 0,11 |
+| | RMSSE | **−2,6 %** | [−3,6 ; −1,5] % | 68 % | **1·10⁻²⁵** | **7·10⁻⁵** | 0,01 |
+| ETS nettoyé : MinT contre aucune | MASE | +0,9 % | [+0,2 ; +1,7] % | 49 % | 1 | 0,15 | 0,03 |
+| | RMSSE | −1,0 % | [−1,6 ; −0,5] % | 61 % | **6·10⁻⁸** | **0,02** | 0,03 |
+
+![MCB MASE](figures/fig6_mcb_mase.png) ![MCB RMSSE](figures/fig7_mcb_rmsse.png)
+
+**MCB, 555 séries.** En MASE, le groupe « aussi bon que le meilleur » réunit C2 in-context
+nettoyé (rang moyen 3,68, le meilleur), C2 in-context nettoyé + MinT (4,10) et C2 série par
+série nettoyé (4,25). **ETS nettoyé (4,64) en est exclu.** En RMSSE, le groupe réunit C2
+in-context nettoyé + MinT (3,49), **ETS nettoyé + MinT (3,63)**, C2 série par série + MinT
+(3,96) et ETS nettoyé sans réconciliation (4,03). Tous les Chronos sans réconciliation en
+sont exclus. Le test de Friedman rejette l'égalité des rangs à tous les niveaux d'au moins
+27 séries (p < 10⁻²⁰).
+
+### Lecture
+
+- **Chronos-2 in-context contre ETS, en MASE : significatif à travers les séries, pas à
+  travers les années.** Chronos-2 bat ETS sur 60 % des séries (Wilcoxon p = 4·10⁻⁹),
+  surtout au bas de la hiérarchie (−3,0 %, Région × Motif). Mais sur 4 années, ni DM ni le
+  bootstrap ajusté ne concluent : l'avance est régulière d'une série à l'autre, mais pas
+  assez stable d'une année à l'autre pour être établie avec 4 années seulement. Par
+  niveau, l'écart n'est significatif nulle part au-dessus du bas.
+- **Attention au biais de métrique.** Chronos prévoit la médiane, qui est la prévision
+  optimale pour l'erreur absolue (MASE). ETS prévoit la moyenne. Une partie de l'avance
+  en MASE vient donc du choix de la métrique : en RMSSE, ETS nettoyé est significativement
+  meilleur que Chronos-2 in-context sans réconciliation (+1,3 %, 63 % des séries).
+- **L'égalité en RMSSE avec MinT est confirmée** : −0,25 %, intervalle [−1,0 ; +0,5] %,
+  aucun test ne s'en approche. Les deux options sont statistiquement indiscernables, et
+  ce sont les deux meilleures du MCB.
+- **La réconciliation apporte un gain réel en RMSSE**, pour Chronos-2 in-context (−2,6 %,
+  68 % des séries, significatif par Wilcoxon, DM et bootstrap) comme pour ETS (−1,0 %). Le
+  coût en MASE est significatif au bas de la hiérarchie (+4,2 % pour C2, +3,0 % pour ETS,
+  Région × Motif). C'est le mécanisme médiane / moyenne de la section 4, maintenant
+  confirmé statistiquement.
+- **L'in-context apporte un gain petit (−1,1 %) mais solide sur le mode série par série** :
+  c'est la seule comparaison entre bons modèles que le DM HAC confirme aussi (p = 0,002),
+  et le bootstrap brut aussi (p = 0,001).
+- **Le gain du nettoyage (−3,5 %) n'est pas significatif** : il vient d'une poignée de
+  séries en 2014 (le nettoyage ne gagne que sur 46 % des séries). C'est une protection
+  contre un accident rare, pas une amélioration systématique. Le test le dit correctement.
+- **Le DM par blocs ne passe jamais après correction.** Ce n'est pas un défaut des données :
+  avec 4 années et 63 tests, il faudrait p brute < 0,0008 avec une loi t(3). **Pour
+  conclure dans la dimension temporelle, il faut plus d'origines** (par exemple 12 origines
+  avec un pas de 3 ou 6 mois).
+
+**Verdict.** Les tests confirment le classement de la section 1 quater sans le renforcer.
+Chronos-2 in-context nettoyé est le meilleur en MASE de façon significative sur les séries,
+mais pas de façon établie dans le temps, et en partie grâce à la prévision médiane. En
+RMSSE, il n'est pas meilleur qu'ETS + MinT. La réconciliation MinT apporte un gain RMSSE
+significatif aux deux familles de modèles. La conclusion pour le projet est donc : avec
+Chronos-2 en zero-shot, la réconciliation reste utile, et l'avantage du TSFM sur une bonne
+base statistique nettoyée est faible.
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
@@ -357,7 +499,7 @@ MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
    la moyenne comme prévision ponctuelle, et la réconciliation probabiliste.
 4. **Ajouter une option `point: median | mean`** aux forecasters Chronos et refaire les
    deux campagnes avec la moyenne : c'est la comparaison équitable avec ETS pour H1 et H2.
-5. **Tests appariés** (Wilcoxon série par série, puis Friedman / Nemenyi, MCB) au lieu de
-   moyennes par niveau ; garder les métriques par série dans les sorties.
+5. ~~Tests appariés~~ : fait (section 1 quinquies). Pour conclure aussi dans la dimension
+   temporelle, passer à 12 origines ou plus (pas de 3 à 6 mois).
 6. Ensuite seulement : groupes d'environ 100 séries pour Chronos-2, TimesFM, Moirai,
    Top-Down, puis M5.

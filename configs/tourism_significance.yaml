@@ -1,0 +1,43 @@
+# Tests appariés de significativité sur TourismLarge (4 origines, tests 2013 à 2016).
+# Même protocole que tourism_clip_all.yaml (le cache est partagé), restreint aux modèles comparés.
+#   python scripts/run_experiment.py --config configs/tourism_significance.yaml   # prévisions
+#   python scripts/significance_tests.py --config configs/tourism_significance.yaml
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 4
+origin_step: 12
+models:
+  - seasonal_naive_clip
+  - ets_clip
+  - chronos_bolt_small_clip
+  - chronos2_univariate_clip
+  - chronos2_in_context
+  - chronos2_in_context_clip
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - wls_var
+  - mint_shrink
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  # Comparaisons deux à deux : [A, B] où chaque côté est "modèle/méthode".
+  # Écart relatif = perte(A) / perte(B) - 1 ; négatif = A meilleur.
+  pairs:
+    - [chronos2_in_context_clip/none, ets_clip/none]
+    - [chronos2_in_context_clip/mint_shrink, ets_clip/mint_shrink]
+    - [chronos2_in_context_clip/none, chronos2_univariate_clip/none]
+    - [chronos2_in_context_clip/none, chronos_bolt_small_clip/none]
+    - [chronos2_in_context_clip/none, chronos2_in_context/none]
+    - [chronos2_in_context_clip/mint_shrink, chronos2_in_context_clip/none]
+    - [ets_clip/mint_shrink, ets_clip/none]
+  # Ensemble de modèles pour Friedman / Nemenyi / MCB.
+  ranking:
+    models: [seasonal_naive_clip, ets_clip, chronos_bolt_small_clip, chronos2_univariate_clip,
+             chronos2_in_context_clip]
+    methods: [none, mint_shrink]
