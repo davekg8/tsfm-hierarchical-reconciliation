@@ -1,6 +1,10 @@
 # M5 (ventes unitaires Walmart, quotidiennes) : les TSFM et la réconciliation sur une hiérarchie
 # groupée à 12 niveaux, sur un sous-échantillon qui tient sur Colab.
 #
+# RUN « MÉDIANE » (Colab T4, 26/11/2026) : les TSFM y sont réduits à leur médiane q0.5. Sur ces
+# ventes intermittentes la somme des médianes du bas ne vaut qu'environ 70 % des ventes : ce run
+# sert d'analyse du piège médiane / moyenne. Le run principal est configs/m5_mean.yaml.
+#
 # Sous-échantillon (tsfm_hier/m5.py) : 20 articles tirés au hasard (graine 42) dans chacun des
 # 7 rayons, dans les 10 magasins. Les 12 niveaux de la compétition sont conservés :
 # Total 1, État 3, Magasin 10, Catégorie 3, Rayon 7, État x Catégorie 9, État x Rayon 21,
@@ -42,6 +46,8 @@ wrmsse: true
 n_origins: 3
 origin_step: 28
 reconciler: lowrank
+# Run lancé avant que les kwargs n'entrent dans le nom du cache : garder l'ancien nom.
+cache_kwargs_in_key: false
 models:
   - seasonal_naive
   - ets

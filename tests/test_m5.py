@@ -159,3 +159,88 @@ def test_series_groups_cap_size_of_regex_groups():
     ids = ["Total", "A1", "A2", "A3", "A4", "B1"]
     groups = series_groups(6, ids, "^[AB]", group_size=2)
     assert [g.tolist() for g in groups] == [[1, 2], [3, 4], [5], [0]]
+
+
+# ----------------------------------------------------------------------------- point forecasts
+def test_point_from_quantiles_mean_and_median():
+    from scipy import stats
+
+    from tsfm_hier.forecasters import point_from_quantiles
+
+    levels = np.array([0.01, 0.05, *np.arange(1, 10) / 10, 0.95, 0.99])
+    # exponential law (right-skewed, like sales): mean 1, median log 2
+    q = stats.expon.ppf(levels)[None, :, None].repeat(2, axis=2)
+    assert np.allclose(point_from_quantiles(q, levels, "median"), np.log(2))
+    mean = point_from_quantiles(q, levels, "mean")
+    assert mean[0, 0] == pytest.approx(1.0, abs=0.02)  # vs the median 0.69
+    # symmetric law: mean = median
+    qn = stats.norm.ppf(levels, loc=3)[None, :, None]
+    assert np.allclose(point_from_quantiles(qn, levels, "mean"), 3, atol=1e-9)
+    # median between grid points
+    lv = np.array([0.4, 0.6])
+    assert np.allclose(point_from_quantiles(np.array([[[1.0], [3.0]]]), lv, "median"), 2.0)
+    # intermittent item: 70 % zeros -> median 0, mean > 0, and sums add up
+    lv9 = np.arange(1, 10) / 10
+    q9 = np.where(lv9 < 0.7, 0.0, 1.0)[None, :, None]
+    assert point_from_quantiles(q9, lv9, "median")[0, 0] == 0
+    assert point_from_quantiles(q9, lv9, "mean")[0, 0] > 0.25
+
+
+def test_cache_name_includes_kwargs_unless_legacy():
+    cfg = {"horizon": 28, "residuals": {"n_resid": 28}, "model_kwargs": {"m": {"group_by": "x"}}}
+    a = experiment.cache_name(cfg, "m", 100)
+    assert a.startswith("m_h28_cut100_auto28_k") and a.endswith(".npz")
+    assert experiment.cache_name(cfg, "other", 100) == "other_h28_cut100_auto28.npz"
+    cfg2 = {**cfg, "model_kwargs": {"m": {"group_by": "y"}}}
+    assert experiment.cache_name(cfg2, "m", 100) != a
+    legacy = {**cfg, "cache_kwargs_in_key": False}
+    assert experiment.cache_name(legacy, "m", 100) == "m_h28_cut100_auto28.npz"
+
+
+def test_cache_roundtrip_keeps_quantiles_and_fitted_window(tmp_path):
+    rng = np.random.default_rng(0)
+    q = np.sort(rng.normal(size=(5, 3, 4)), axis=1)
+    base = BaseForecast(
+        q[:, 1], rng.normal(size=(5, 9)), q, np.array([0.1, 0.5, 0.9]), rng.normal(size=(5, 3, 9))
+    )
+    f = tmp_path / "x.npz"
+    experiment.save_base(f, base, "backtest", 1.5)
+    b, used, secs = experiment.load_base(f)
+    assert used == "backtest" and secs == 1.5
+    assert np.allclose(b.quantiles, q, rtol=1e-6)
+    assert np.allclose(b.resid_quantiles, base.resid_quantiles, rtol=1e-6)
+    cfg = {"residuals": {"fitted_window": 4}}
+    assert experiment.prepare_base(b, "backtest", cfg).resid.shape == (5, 9)
+    assert experiment.prepare_base(b, "fitted", cfg).resid.shape == (5, 4)
+    old = tmp_path / "old.npz"  # cache written before quantiles were kept
+    np.savez(old, mean=base.mean, resid=base.resid, resid_source="fitted", seconds=2.0)
+    assert experiment.load_base(old)[0].quantiles is None
+
+
+def test_wrmsse_pairwise_matches_evaluate():
+    from tsfm_hier.significance import pairwise
+
+    ids, S, tags = grouped_S()
+    rng = np.random.default_rng(2)
+    O, h = 3, 7
+    y_train = S @ rng.poisson(3, size=(12, 50)).astype(float)
+    w = experiment.level_weights(S @ rng.gamma(2, 3, size=(12, 60)), 50, ids, tags)
+    W = np.tile(w, (O, 1))
+    s1, s2 = scales(y_train, 1, True)
+    losses, wr = {}, {}
+    for name, f in (("a", 0.9), ("b", 1.2)):
+        a = np.empty((O, len(ids), h))
+        qq = np.empty_like(a)
+        tot = []
+        for o in range(O):
+            y_test = S @ rng.poisson(3, size=(12, h)).astype(float)
+            err = y_test - f * y_test
+            a[o], qq[o] = np.abs(err) / s1[:, None], err**2 / s2[:, None]
+            res = experiment.evaluate(f * y_test, y_test, y_train, 1, ids, tags, True, w)
+            tot.append(res.set_index("level").loc["Overall", "wrmsse"])
+        losses[(name, "none")] = (a, qq)
+        wr[name] = np.mean(tot)
+    pw = pairwise(losses, [(("a", "none"), ("b", "none"))], ids, tags, h, 50, 0, W)
+    row = pw[(pw.metric == "wrmsse") & (pw.level == "Overall")].iloc[0]
+    assert row.metric_a == pytest.approx(wr["a"]) and row.metric_b == pytest.approx(wr["b"])
+    assert np.isfinite(row.dmb_p) and np.isnan(row.dm_p)

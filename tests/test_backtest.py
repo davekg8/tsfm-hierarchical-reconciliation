@@ -170,13 +170,14 @@ def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
     shapes = []
 
     class FakePipe:
+        quantiles = (0.1, 0.5, 0.9)
+
         def predict_quantiles(self, inputs, prediction_length, quantile_levels, batch_size):
             shapes.append([np.shape(x) for x in inputs])
-            means = [
-                FakeTensor(np.repeat(np.atleast_2d(x)[:, -1:], prediction_length, axis=1))
-                for x in inputs
-            ]
-            return None, means
+            last = [np.repeat(np.atleast_2d(x)[:, -1:], prediction_length, axis=1) for x in inputs]
+            # (n_variates, h, Q): last value -1, last value, last value +1
+            qs = [FakeTensor(m[:, :, None] + np.array([-1.0, 0.0, 1.0])) for m in last]
+            return qs, [FakeTensor(m) for m in last]
 
     monkeypatch.setattr(forecasters, "_chronos_pipeline", lambda model_id: FakePipe())
     Y = synthetic_panel()
@@ -184,6 +185,8 @@ def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
     assert used == "backtest"
     assert shapes == [[(7, T)]] + [[(7, t)] for t in range(T - 5, T)]
     assert np.allclose(base.resid, Y[:, -5:] - Y[:, -6:-1])
+    assert base.quantiles.shape == (7, 3, 6) and base.resid_quantiles.shape == (7, 3, 5)
+    assert np.allclose(base.resid_quantiles[:, 1], Y[:, -6:-1])
 
 
 def test_clip_outliers_removes_isolated_spike_only():

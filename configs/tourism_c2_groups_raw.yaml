@@ -45,3 +45,5 @@ reconciliation:
   - wls_var
   - mint_shrink
 seed: 42
+# Noms de cache sans hash des model_kwargs : chaque variante a déjà son propre nom de modèle.
+cache_kwargs_in_key: false
