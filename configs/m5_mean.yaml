@@ -12,8 +12,8 @@
 #      (fitted_window), comme les 28 résidus de backtest des TSFM ; le lambda de MinT est
 #      enregistré dans residuals.csv.
 #
-# Le cache est partagé avec m5_subset (même dossier M5_ipd20_s42) : naïf, ETS, Croston et les
-# TSFM médiane sans kwargs sont relus, seuls les 7 modèles *_mean tournent.
+# Le cache est partagé avec m5_subset (même dossier M5_ipd20_s42) : naïf, ETS et Croston sont
+# relus pour les 3 premières origines ; les 7 modèles *_mean tournent sur les 6 origines.
 #
 # Coût sur Colab T4 : voir le commentaire de n_origins.
 #   python scripts/run_experiment.py    --config configs/m5_mean.yaml
@@ -27,9 +27,10 @@ season: 7
 metric_season: 1
 trim_leading_zeros: true
 wrmsse: true
-# 3 origines (tests d_1886-1969) : ~même durée que le run médiane. Passer à 6 (tests
-# d_1802-1969) double la durée des TSFM ; les 3 origines déjà calculées sont relues.
-n_origins: 3
+# 6 origines (tests d_1802-1969, option B choisie par David le 26/11) : ~90 min par origine
+# pour les 7 TSFM sur T4, soit ~9 h. Chaque prévision est mise en cache dès qu'elle est
+# calculée : si la session Colab coupe, relancer le notebook reprend où il s'était arrêté.
+n_origins: 6
 origin_step: 28
 reconciler: lowrank
 models:
@@ -45,12 +46,8 @@ models:
   - chronos2_univariate_mean
   - timesfm3_univariate_mean
   - chronos_bolt_base_mean
-  # Mêmes TSFM en médiane (relus depuis le cache de m5_subset) pour mesurer le piège
-  - chronos2_univariate
-  - timesfm25
-  - moirai2_small
-  - chronos_bolt_base
-  - timesfm3_univariate
+  # Les TSFM en médiane ne sont pas repris ici : sur 6 origines ils coûteraient ~3 h de plus.
+  # La comparaison médiane / moyenne est faite sur 3 origines (docs/results/m5_median_pitfall.md).
 model_kwargs:
   chronos2_in_context_grouped_mean:
     group_by: '[A-Z]+_\d_\d{3}'   # m5.ITEM_REGEX : une entrée par article
@@ -96,10 +93,6 @@ significance:
     - [ets/mint_shrink, ets/none]
     - [chronos2_in_context_grouped_mean/bu, chronos2_in_context_grouped_mean/none]
     - [chronos2_in_context_grouped_mean/td_fcst_prop, chronos2_in_context_grouped_mean/mint_shrink]
-    # Le piège : moyenne contre médiane, en Bottom-Up et avec MinT
-    - [chronos2_univariate_mean/bu, chronos2_univariate/bu]
-    - [chronos2_univariate_mean/mint_shrink, chronos2_univariate/mint_shrink]
-    - [timesfm25_mean/bu, timesfm25/bu]
   ranking:
     models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped_mean,
              timesfm3_in_context_grouped_mean, timesfm25_mean, moirai2_small_mean,
