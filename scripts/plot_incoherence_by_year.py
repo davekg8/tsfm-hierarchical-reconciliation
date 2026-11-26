@@ -1,4 +1,4 @@
-"""Figure épurée (format téléphone) : incohérence des prévisions de base, par année de test.
+"""Figure épurée (format paysage 1600 x 900) : incohérence des prévisions de base, par année de test.
 
     python scripts/plot_incoherence_by_year.py \
         --inputs docs/results/tourism_large/data/12origins/base_incoherence.csv \
@@ -46,17 +46,29 @@ def load(paths, level):
 
 
 def plot(d, models, last_year, path, level, dataset):
-    fig, ax = plt.subplots(figsize=(5.4, 6.75), dpi=200)  # 1080 x 1350 px
-    fig.subplots_adjust(left=0.15, right=0.96, top=0.82, bottom=0.25)
+    n_lev = d.attrs.get("n_levels")
+    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200)  # 1600 x 900 px, paysage
+    fig.subplots_adjust(left=0.08, right=0.70, top=0.80, bottom=0.13)
+    d = d[d["model"].isin(models)].assign(
+        year=lambda x: last_year - x["origin"], pct=lambda x: 100 * x["rel_incoherence"]
+    )
+    # Axe vertical resserré sur les courbes : un point très au-dessus des autres (valeur
+    # aberrante, écart > 3 IQR) est posé sur le bord haut, avec une flèche et sa valeur.
+    q1, q3 = d["pct"].quantile([0.25, 0.75])
+    out = d["pct"] > q3 + 3 * (q3 - q1)
+    span = d.loc[~out, "pct"]
+    pad = 0.08 * (span.max() - span.min())
+    lo, hi = max(0, span.min() - pad), span.max() + pad
     handles = []
     for m in models:
-        sub = d[d["model"] == m].assign(year=lambda x: last_year - x["origin"]).sort_values("year")
+        sub = d[d["model"] == m].sort_values("year")
         if sub.empty:
             continue
         name, color, ls, mk = STYLE.get(m, (m, MUTED, "-", "o"))
+        y = sub["pct"].clip(upper=hi)
         (h,) = ax.plot(
             sub["year"],
-            100 * sub["rel_incoherence"],
+            y,
             color=color,
             ls=ls,
             lw=2.2 if m == "ets_clip" else 1.8,
@@ -66,46 +78,61 @@ def plot(d, models, last_year, path, level, dataset):
             mew=1.3,
             label=name,
             zorder=3,
+            clip_on=False,
         )
         handles.append(h)
-    years = sorted(last_year - d["origin"].unique())
-    ax.set_xticks(years[::2] if len(years) > 8 else years)
+        for _, r in sub[sub["pct"] > hi].iterrows():
+            ax.annotate(
+                f"{r['pct']:.1f} %".replace(".", ","),
+                xy=(r["year"], hi),
+                xytext=(10, -2),
+                textcoords="offset points",
+                fontsize=10,
+                color=color,
+                fontweight="bold",
+                va="center",
+            )
+            ax.annotate(
+                "",
+                xy=(r["year"], hi + 0.06 * (hi - lo)),
+                xytext=(r["year"], hi),
+                arrowprops={"arrowstyle": "-|>", "color": color, "lw": 1.6},
+                annotation_clip=False,
+            )
+    years = sorted(d["year"].unique())
+    ax.set_xticks(years)
     ax.set_xlim(years[0] - 0.4, years[-1] + 0.4)
-    ax.set_ylim(0, None)
+    ax.set_ylim(lo, hi)
     ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f} %")
     ax.grid(axis="y", color=GRID, lw=0.8, zorder=0)
-    ax.tick_params(labelsize=10, colors=MUTED, length=0)
-    for s in ("top", "right", "left"):
+    ax.tick_params(labelsize=9.5, colors=MUTED, length=0)
+    for s in ("top", "right", "left", "bottom"):
         ax.spines[s].set_visible(False)
-    ax.spines["bottom"].set_color("#bdbdbd")
-    ax.set_ylabel("Écart relatif à la somme des séries du bas", fontsize=10, color=MUTED)
-    ax.set_xlabel("Année de test", fontsize=10.5, color=MUTED)
+    ax.set_ylabel("Écart relatif à la somme du bas", fontsize=9.5, color=MUTED)
+    ax.set_xlabel("Année de test", fontsize=9.5, color=MUTED)
     ax.legend(
         handles=handles,
-        loc="upper center",
-        bbox_to_anchor=(0.47, -0.12),
-        ncol=2,
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
         frameon=False,
-        fontsize=10.5,
+        fontsize=10,
         handlelength=2.6,
-        columnspacing=1.4,
+        labelspacing=0.9,
         labelcolor=INK,
     )
     fig.text(
-        0.06,
-        0.965,
-        "Incohérence des prévisions de base,\npar année de test",
-        fontsize=15.5,
+        0.04,
+        0.96,
+        "Incohérence des prévisions de base, par année de test",
+        fontsize=15,
         fontweight="bold",
         color=INK,
         ha="left",
         va="top",
-        linespacing=1.2,
     )
-    n_lev = d.attrs.get("n_levels")
     scope = f"niveau {level}" if level else f"moyenne des {n_lev} niveaux agrégés"
     sub = f"{dataset}, avant réconciliation, {scope}"
-    fig.text(0.06, 0.865, sub, fontsize=10.5, color=MUTED, ha="left", va="top")
+    fig.text(0.04, 0.885, sub, fontsize=10.5, color=MUTED, ha="left", va="top")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, facecolor="white")
     plt.close(fig)
