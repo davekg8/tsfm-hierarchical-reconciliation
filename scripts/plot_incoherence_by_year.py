@@ -7,7 +7,13 @@
 
 Une ligne par modèle. En ordonnée, l'incohérence relative (|écart à la somme des séries du
 bas| / |prévision|, colonne rel_incoherence), moyenne des niveaux agrégés : le niveau du bas
-est exclu, il est cohérent par construction (incohérence nulle). --level trace un seul niveau.
+est exclu, il est cohérent par construction (incohérence nulle). --level trace un seul niveau ;
+--all-levels écrit une image par niveau agrégé (--out est alors un dossier), toutes avec la même
+échelle verticale :
+
+    python scripts/plot_incoherence_by_year.py --inputs ... --all-levels \
+        --out docs/results/tourism_large/figures/incoherence_par_niveau
+
 L'origine k correspond à l'année de test --last-year - k (origines espacées de 12 mois).
 Titre descriptif, sans interprétation.
 """
@@ -30,35 +36,60 @@ STYLE = {
     "timesfm25_clip": ("TimesFM 2.5", "#c0398f", "--", "D"),
     "moirai2_small_clip": ("Moirai 2", "#1a9e77", "--", "v"),
 }
+# Niveaux de TourismLarge, en français (Country est le total)
+LEVEL_NAMES = {
+    "Country": "Total",
+    "Country/State": "État",
+    "Country/State/Zone": "Zone",
+    "Country/State/Zone/Region": "Région",
+    "Country/Purpose": "Motif",
+    "Country/State/Purpose": "État × Motif",
+    "Country/State/Zone/Purpose": "Zone × Motif",
+    "Country/State/Zone/Region/Purpose": "Région × Motif",
+}
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 
 
-def load(paths, level):
-    df = pd.concat([pd.read_csv(p) for p in paths]).drop_duplicates(["model", "origin", "level"])
+def read(paths):
+    return pd.concat([pd.read_csv(p) for p in paths]).drop_duplicates(["model", "origin", "level"])
+
+
+def aggregated_levels(df):
+    """Niveaux agrégés, dans l'ordre du fichier (le niveau du bas est cohérent par construction)."""
+    levels = list(dict.fromkeys(df["level"]))
+    bottom = max(levels, key=lambda s: s.count("/"))
+    return [lv for lv in levels if lv != bottom]
+
+
+def load(df, level):
     if level:
         df = df[df["level"] == level]
     else:
-        bottom = max(df["level"].unique(), key=lambda s: s.count("/"))
-        df = df[df["level"] != bottom]
+        df = df[df["level"].isin(aggregated_levels(df))]
     out = df.groupby(["model", "origin"])["rel_incoherence"].mean().reset_index()
     out.attrs["n_levels"] = df["level"].nunique()
     return out
 
 
-def plot(d, models, last_year, path, level, dataset):
+def y_limits(pct, from_zero=False):
+    """Axe vertical resserré sur les courbes : un point très au-dessus des autres (valeur
+    aberrante, plus de 3 IQR au-dessus du 3e quartile) est posé sur le bord haut, avec une
+    flèche et sa valeur."""
+    q1, q3 = pct.quantile([0.25, 0.75])
+    span = pct[pct <= q3 + 3 * (q3 - q1)]
+    pad = 0.08 * (span.max() - span.min())
+    lo = 0 if from_zero else max(0, span.min() - pad)
+    return lo, span.max() + pad
+
+
+def plot(d, models, last_year, path, level, dataset, ylim=None):
     n_lev = d.attrs.get("n_levels")
     fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200)  # 1600 x 900 px, paysage
     fig.subplots_adjust(left=0.08, right=0.70, top=0.80, bottom=0.13)
     d = d[d["model"].isin(models)].assign(
         year=lambda x: last_year - x["origin"], pct=lambda x: 100 * x["rel_incoherence"]
     )
-    # Axe vertical resserré sur les courbes : un point très au-dessus des autres (valeur
-    # aberrante, écart > 3 IQR) est posé sur le bord haut, avec une flèche et sa valeur.
-    q1, q3 = d["pct"].quantile([0.25, 0.75])
-    out = d["pct"] > q3 + 3 * (q3 - q1)
-    span = d.loc[~out, "pct"]
-    pad = 0.08 * (span.max() - span.min())
-    lo, hi = max(0, span.min() - pad), span.max() + pad
+    lo, hi = ylim or y_limits(d["pct"])
     handles = []
     for m in models:
         sub = d[d["model"] == m].sort_values("year")
@@ -120,18 +151,22 @@ def plot(d, models, last_year, path, level, dataset):
         labelspacing=0.9,
         labelcolor=INK,
     )
+    if level:
+        title = f"Incohérence des prévisions de base, niveau {LEVEL_NAMES.get(level, level)}"
+        sub = f"Par année de test · {dataset}, avant réconciliation"
+    else:
+        title = "Incohérence des prévisions de base, par année de test"
+        sub = f"{dataset}, avant réconciliation, moyenne des {n_lev} niveaux agrégés"
     fig.text(
         0.04,
         0.96,
-        "Incohérence des prévisions de base, par année de test",
+        title,
         fontsize=15,
         fontweight="bold",
         color=INK,
         ha="left",
         va="top",
     )
-    scope = f"niveau {level}" if level else f"moyenne des {n_lev} niveaux agrégés"
-    sub = f"{dataset}, avant réconciliation, {scope}"
     fig.text(0.04, 0.885, sub, fontsize=10.5, color=MUTED, ha="left", va="top")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, facecolor="white")
@@ -145,11 +180,26 @@ def main():
     ap.add_argument("--models", nargs="+", default=list(STYLE))
     ap.add_argument("--last-year", type=int, default=2016, help="année de test de l'origine 0")
     ap.add_argument("--level", default=None, help="un seul niveau (défaut : moyenne des agrégés)")
+    ap.add_argument("--all-levels", action="store_true", help="une image par niveau agrégé")
+    ap.add_argument("--ylim", nargs=2, type=float, default=None, help="bornes en %%, ex. 0 25")
     ap.add_argument("--dataset", default="TourismLarge")
     a = ap.parse_args()
-    d = load(a.inputs, a.level)
-    plot(d, a.models, a.last_year, a.out, a.level, a.dataset)
-    print(f"écrit : {a.out}")
+    raw = read(a.inputs)
+    if not a.all_levels:
+        plot(load(raw, a.level), a.models, a.last_year, a.out, a.level, a.dataset, a.ylim)
+        print(f"écrit : {a.out}")
+        return
+    levels = aggregated_levels(raw)
+    per = {lv: load(raw, lv) for lv in levels}
+    pct = pd.concat(
+        [100 * x.loc[x["model"].isin(a.models), "rel_incoherence"] for x in per.values()]
+    )
+    ylim = a.ylim or y_limits(pct, from_zero=True)  # même échelle pour tous les niveaux
+    for i, lv in enumerate(levels, 1):
+        slug = LEVEL_NAMES.get(lv, lv).lower().replace(" × ", "_").replace("é", "e")
+        path = Path(a.out) / f"{i:02d}_incoherence_{slug}.png"
+        plot(per[lv], a.models, a.last_year, path, lv, a.dataset, ylim)
+        print(f"écrit : {path}")
 
 
 if __name__ == "__main__":
