@@ -62,7 +62,8 @@ def group_sizes(cfg, ids):
     """(nombre de groupes, taille min, taille max) de chaque regroupement."""
     out = {"chronos2_univariate": (len(ids), 1, 1), WHOLE: (1, len(ids), len(ids))}
     for m, _ in GROUPINGS:
-        kw = cfg.get("model_kwargs", {}).get(m)
+        mk = cfg.get("model_kwargs", {})
+        kw = mk.get(m, mk.get(f"{m}_clip"))
         if kw is None:
             continue
         g = series_groups(
@@ -202,7 +203,7 @@ def bars(sub, col, title, subtitle, path, signed, note):
     ax.barh(y, vals, color=colors, height=0.62, zorder=2)
     lo, hi = min(0, vals.min()), max(0, vals.max())
     span = (hi - lo) or 1.0
-    col_x = hi + 0.30 * span
+    col_x = hi + 0.42 * span
     ax.set_xlim(lo - 0.06 * span, col_x + 0.02 * span)
     for yi, v in zip(y, vals):
         c = (BETTER if v < 0 else WORSE if v > 0 else INK) if signed else INK
@@ -218,6 +219,7 @@ def bars(sub, col, title, subtitle, path, signed, note):
         )
     ax.set_yticks(y, _labels(sub), fontsize=10.5, color=INK)
     ax.axvline(0, color=INK, lw=1, zorder=1)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(4))
     ax.grid(axis="x", color=GRID, lw=0.8, zorder=0)
     d = 1 if span < 5 else 0
     ax.xaxis.set_major_formatter(
@@ -281,7 +283,7 @@ def bars(sub, col, title, subtitle, path, signed, note):
 def lines(years, col, title, subtitle, ylabel, path, pct=True):
     """Une ligne par regroupement, par année de test (format paysage 1600 x 900)."""
     fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200)
-    fig.subplots_adjust(left=0.08, right=0.72, top=0.80, bottom=0.13)
+    fig.subplots_adjust(left=0.11, right=0.72, top=0.80, bottom=0.13)
     for base, name in GROUPINGS:
         sub = years[years["model"] == f"{base}_clip"].sort_values("year")
         if sub.empty:
@@ -385,21 +387,6 @@ def figures(summary, years, fig_dir: Path):
         True,
         note,
     )
-    raw = summary[~summary["clip"]].set_index("grouping")["mase_2014"]
-    cl = clip.set_index("grouping")["mase_2014"]
-    sens = clip[clip["grouping"].isin(raw.index)].copy()
-    sens["raw_vs_clip_2014"] = [raw[g] / cl[g] - 1 for g in sens["grouping"]]
-    if sens.empty:
-        return
-    bars(
-        sens,
-        "raw_vs_clip_2014",
-        "MASE de l'année 2014 sans nettoyage\ndes pics, selon le regroupement",
-        "Écart relatif au même modèle avec contexte nettoyé\n(pic de décembre 2013 dans le contexte)",
-        fig_dir / "06_mase_2014_sans_nettoyage.png",
-        True,
-        "TourismLarge, année de test 2014, nettoyage des pics k = 5.",
-    )
     lines(
         years,
         "incoherence",
@@ -418,6 +405,21 @@ def figures(summary, years, fig_dir: Path):
         "Selon le regroupement · TourismLarge, sans réconciliation, contexte nettoyé",
         "Écart relatif de MASE",
         fig_dir / "08_mase_par_annee_vs_hierarchie_entiere.png",
+    )
+    raw = summary[~summary["clip"]].set_index("grouping")["mase_2014"]
+    cl = clip.set_index("grouping")["mase_2014"]
+    sens = clip[clip["grouping"].isin(raw.index)].copy()
+    sens["raw_vs_clip_2014"] = [raw[g] / cl[g] - 1 for g in sens["grouping"]]
+    if sens.empty:
+        return
+    bars(
+        sens,
+        "raw_vs_clip_2014",
+        "MASE de l'année 2014 sans nettoyage\ndes pics, selon le regroupement",
+        "Écart relatif au même modèle avec contexte nettoyé\n(pic de décembre 2013 dans le contexte)",
+        fig_dir / "06_mase_2014_sans_nettoyage.png",
+        True,
+        "TourismLarge, année de test 2014, nettoyage des pics k = 5.",
     )
 
 
