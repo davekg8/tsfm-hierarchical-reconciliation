@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from tsfm_hier.data import label
 from tsfm_hier.significance import load_losses, pairwise, ranking
 
 
@@ -58,7 +59,7 @@ def main() -> None:
     keys = [(m, meth) for meth in rk["methods"] for m in rk["models"]]
 
     losses, ids, tags = load_losses(cfg, args.data_dir, args.out_dir)
-    out = Path(args.out_dir) / cfg["dataset"] / "significance"
+    out = Path(args.out_dir) / label(cfg) / "significance"
     out.mkdir(parents=True, exist_ok=True)
 
     pw = pairwise(losses, pairs, ids, tags, cfg["horizon"], sig.get("n_boot", 2000), cfg["seed"])
@@ -71,7 +72,9 @@ def main() -> None:
         infos.append(info)
         overall = r[r["level"] == "Overall"]
         cd = info.loc[info["level"] == "Overall", "cd"].item()
-        mcb_plot(overall, cd, out / f"mcb_{metric}.png", f"MCB, {metric.upper()}, 555 séries")
+        mcb_plot(
+            overall, cd, out / f"mcb_{metric}.png", f"MCB, {metric.upper()}, {len(ids)} séries"
+        )
     pd.concat(ranks).to_csv(out / "ranks.csv", index=False)
     pd.concat(infos).to_csv(out / "friedman.csv", index=False)
 

@@ -34,10 +34,22 @@ Chronos, so that every model is compared at the same point forecast:
   Chronos-2, it accepts a multivariate input and its variate attention lets every series of
   the hierarchy see the others;
 - Moirai 2.0 (``Salesforce/moirai-2.0-R-small``, package ``uni2ts``), series by series.
+
+Grouped in-context (``chronos2_in_context_grouped``, ``timesfm3_in_context_grouped``): on large
+hierarchies (M5) one multivariate input with every series does not fit in GPU memory, since
+attention across series grows with n^2. The panel is then cut into groups by the
+``group_by`` regex applied to the ids: series whose id contains the same match form one
+input (for M5, ``m5.ITEM_REGEX``: the 14 series of one item, Item + State/Item + Store/Item),
+and all the series without a match form one more input (the 154 upper-level series of M5).
+
+Intermittent demand: ``croston_sba`` (Croston with the Syntetos-Boylan correction, from
+statsforecast) is a reference for the bottom of M5. It has no fitted values, so its residuals
+come from the backtest, like the foundation models.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -99,6 +111,42 @@ def arima(Y, h, season, ids, dates, freq, fitted=True, **_) -> BaseForecast:
     from statsforecast.models import AutoARIMA
 
     return _statsforecast(AutoARIMA(season_length=season), Y, h, ids, dates, freq, fitted)
+
+
+def croston_sba(Y, h, ids, dates, freq, **_) -> BaseForecast:
+    from statsforecast.models import CrostonSBA
+
+    return _statsforecast(CrostonSBA(), Y, h, ids, dates, freq, fitted=False)
+
+
+def series_groups(n: int, ids, group_by: str | None) -> list[np.ndarray]:
+    """Row indices of each in-context group (see the module docstring).
+
+    group_by=None: a single group with every series. Otherwise series are grouped by the
+    first match of the regex in their id, in order of first appearance; the series without a
+    match form one last group.
+    """
+    if group_by is None:
+        return [np.arange(n)]
+    if ids is None:
+        raise ValueError("group_by needs the series ids")
+    pattern = re.compile(group_by)
+    keys: dict[str, list[int]] = {}
+    rest = []
+    for i, u in enumerate(ids):
+        hit = pattern.search(str(u))
+        (keys.setdefault(hit.group(0), []) if hit else rest).append(i)
+    groups = [np.array(v) for v in keys.values()]
+    return groups + ([np.array(rest)] if rest else [])
+
+
+def _by_groups(predict, Y: np.ndarray, groups: list[np.ndarray]) -> np.ndarray:
+    """Stack the (n_g, h) forecasts of `predict([Y[g] for g in groups])` back in row order."""
+    parts = predict([Y[g] for g in groups])
+    out = np.empty((Y.shape[0], parts[0].shape[1]))
+    for g, p in zip(groups, parts):
+        out[g] = p
+    return out
 
 
 _CHRONOS_CACHE: dict[str, object] = {}
@@ -198,13 +246,15 @@ def timesfm(
     mode: str = "univariate",
     model_id: str | None = None,
     batch_size: int = 64,
+    group_by: str | None = None,
+    ids=None,
     **_,
 ) -> BaseForecast:
     """Zero-shot TimesFM median forecasts (point forecast = q0.5 in both versions).
 
     ``version="2.5"``: univariate only. ``version="3"``: ``univariate`` or ``in_context``; in
     context the whole panel Y (n, t), in the order of S, is one multivariate input, as for
-    Chronos-2. No fitted values: residuals come from `backtest_residuals`.
+    Chronos-2 (or one input per group with ``group_by``, see `series_groups`). No fitted values: residuals come from `backtest_residuals`.
     """
     if mode not in ("in_context", "univariate"):
         raise ValueError(f"unknown TimesFM mode: {mode!r}")
@@ -217,8 +267,21 @@ def timesfm(
     if version == "3":
         model = _timesfm3(model_id or "google/timesfm-3.0-pytorch", batch_size)
         if mode == "in_context":
-            out = next(iter(model.predict_batch([Y.astype(np.float32)], horizon=h)))
-            return BaseForecast(np.asarray(out.forecast, dtype=float).reshape(-1, h))
+
+            def predict(inputs):
+                # TimesFM 3 wants the same number of variates in every input of a batch:
+                # one call per group size.
+                res: list = [None] * len(inputs)
+                for size in sorted({len(x) for x in inputs}):
+                    idx = [i for i, x in enumerate(inputs) if len(x) == size]
+                    outs = model.predict_batch(
+                        [inputs[i].astype(np.float32) for i in idx], horizon=h
+                    )
+                    for i, o in zip(idx, outs):
+                        res[i] = np.asarray(o.forecast, dtype=float).reshape(-1, h)
+                return res
+
+            return BaseForecast(_by_groups(predict, Y, series_groups(Y.shape[0], ids, group_by)))
         outs = model.predict_batch([y.astype(np.float32) for y in Y], horizon=h)
         return BaseForecast(np.stack([np.asarray(o.forecast, dtype=float)[:h] for o in outs]))
     raise ValueError(f"unknown TimesFM version: {version!r}")
@@ -289,6 +352,8 @@ def chronos2(
     mode: str = "in_context",
     batch_size: int = 256,
     clip_spikes: float | None = None,
+    group_by: str | None = None,
+    ids=None,
     **_,
 ) -> BaseForecast:
     """Chronos-2 base forecasts.
@@ -299,6 +364,9 @@ def chronos2(
     values: `backtest_residuals` calls this function once per origin, so in ``in_context`` mode
     the one-step residuals are also computed in context (one (n, t) input per origin).
 
+    ``group_by``: in ``in_context`` mode, one input per group of series (see `series_groups`)
+    instead of one input with the whole hierarchy.
+
     ``clip_spikes``: if set, isolated spikes in the context are removed first, with this k
     (see `clip_outliers`).
     """
@@ -308,7 +376,16 @@ def chronos2(
     if clip_spikes is not None:
         Y = clip_outliers(Y, clip_spikes)
     if mode == "in_context":
-        return BaseForecast(_chronos2_mean(pipe, [Y], h, max(batch_size, Y.shape[0])))
+        groups = series_groups(Y.shape[0], ids, group_by)
+        bs = max(batch_size, max(len(g) for g in groups))
+
+        def predict(inputs):
+            _, mean = pipe.predict_quantiles(
+                inputs, prediction_length=h, quantile_levels=[0.5], batch_size=bs
+            )
+            return [m.reshape(-1, h).cpu().numpy() for m in mean]
+
+        return BaseForecast(_by_groups(predict, Y, groups))
     return BaseForecast(_chronos2_mean(pipe, list(Y), h, batch_size))
 
 
@@ -352,6 +429,10 @@ FORECASTERS = {
     "timesfm3_univariate": lambda *a, **k: timesfm(*a, version="3", mode="univariate", **k),
     "timesfm3_in_context": lambda *a, **k: timesfm(*a, version="3", mode="in_context", **k),
     "moirai2_small": moirai2,
+    "croston_sba": croston_sba,
+    # In context by groups of series (pass group_by in model_kwargs; see series_groups)
+    "chronos2_in_context_grouped": lambda *a, **k: chronos2(*a, mode="in_context", **k),
+    "timesfm3_in_context_grouped": lambda *a, **k: timesfm(*a, version="3", mode="in_context", **k),
 }
 # Every base model with a cleaned context, for a fair comparison with chronos2_*_clip.
 for _name in (

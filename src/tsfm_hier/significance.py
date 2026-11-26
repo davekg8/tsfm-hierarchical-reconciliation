@@ -36,18 +36,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from .data import load
-from .experiment import origins, reconcile, td_chain, to_panel
+from . import data
+from .experiment import load_dataset, metric_scales, origins, reconcile, td_chain, to_panel
 from .forecasters import BaseForecast
-
-
-def _scales(y_train: np.ndarray, season: int) -> tuple[np.ndarray, np.ndarray]:
-    d = y_train[:, season:] - y_train[:, :-season]
-    s1 = np.mean(np.abs(d), axis=1)
-    s2 = np.mean(d**2, axis=1)
-    s1[s1 <= 0] = np.nan
-    s2[s2 <= 0] = np.nan
-    return s1, s2
 
 
 def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", methods=None):
@@ -56,18 +47,19 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
     Returns (losses, ids, tags) where losses[(model, method)] = (a, q), each (O, n, h).
     The cache must have been filled by `experiment.run` (scripts/run_experiment.py).
     """
-    Y_df, S_df, tags = load(cfg["dataset"], data_dir)
+    Y_df, S_df, tags = load_dataset(cfg, data_dir)
     ids = list(S_df.index)
     S = S_df.to_numpy(dtype=float)
     Y, _ = to_panel(Y_df, ids)
-    h, season = cfg["horizon"], cfg["season"]
+    h = cfg["horizon"]
+    engine = cfg.get("reconciler", "dense")
     rcfg = {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
-    cache = Path(out_dir) / cfg["dataset"] / "cache"
+    cache = Path(out_dir) / data.label(cfg) / "cache"
     methods = methods or cfg["reconciliation"]
     chain = td_chain(S, ids, tags, cfg.get("td_levels"))
 
-    scales = [_scales(Y[:, :c], season) for c in cutoffs]
+    scales = [metric_scales(Y[:, :c], cfg) for c in cutoffs]
     losses = {}
     for model in cfg["models"]:
         bases = []
@@ -81,7 +73,7 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
             a = np.empty((len(cutoffs), len(ids), h))
             q = np.empty_like(a)
             for k, (c, base) in enumerate(zip(cutoffs, bases)):
-                err = Y[:, c : c + h] - reconcile(method, S, base, Y[:, :c], chain)
+                err = Y[:, c : c + h] - reconcile(method, S, base, Y[:, :c], chain, engine)
                 s1, s2 = scales[k]
                 a[k] = np.abs(err) / s1[:, None]
                 q[k] = err**2 / s2[:, None]

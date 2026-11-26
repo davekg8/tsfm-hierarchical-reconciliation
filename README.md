@@ -42,8 +42,9 @@ Projet de recherche qui évalue si les **modèles de fondation pour séries temp
 ├── scripts/            # points d'entrée CLI
 ├── src/tsfm_hier/      # code du projet
 │   ├── data.py             # chargement des hiérarchies (matrice S, tags)
+│   ├── m5.py               # M5 : sous-échantillon à 12 niveaux, chiffre d'affaires (poids WRMSSE)
 │   ├── forecasters.py      # ETS, ARIMA, Chronos, Chronos-2, TimesFM, Moirai, nettoyage des pics
-│   ├── reconciliation.py   # BU, Top-Down, OLS, WLS, MinT (implémentation de référence)
+│   ├── reconciliation.py   # BU, Top-Down, OLS, WLS, MinT (dense, et sans matrice n x n pour M5)
 │   ├── coherence.py        # mesures d'incohérence
 │   └── metrics.py          # MASE, RMSSE, CRPS
 └── tests/
@@ -75,6 +76,20 @@ Tests appariés de significativité (Diebold-Mariano, Wilcoxon, bootstrap, Fried
 ```powershell
 python scripts/run_experiment.py --config configs/tourism_significance.yaml
 python scripts/significance_tests.py --config configs/tourism_significance.yaml
+```
+
+### M5 (Walmart)
+
+`configs/m5_subset.yaml` évalue les mêmes modèles et méthodes sur M5, en données quotidiennes (horizon 28 jours, 3 origines dont le test officiel d_1942-1969). Pour tenir sur Colab, `tsfm_hier/m5.py` tire 20 articles par rayon dans les 10 magasins : les 12 niveaux de la compétition sont conservés (2 114 séries, dont 1 400 en bas, ~70 % de ventes nulles). Points propres à M5 :
+
+- métriques comme la compétition : échelle du naïf à un pas depuis la première vente (`metric_season: 1`, `trim_leading_zeros`), et WRMSSE (`wrmsse: true`, poids = chiffre d'affaires des 28 derniers jours d'apprentissage, vérifiés contre `weights_evaluation.csv`) ;
+- OLS / WLS / MinT sans matrice n x n (`reconciler: lowrank`, formule par contraintes et covariance « diagonale + rang faible »), identiques à la version dense ; plancher de variance pour les séries de résidus nuls ;
+- Croston SBA comme référence intermittente, MinT suivi d'une mise à zéro des négatifs (`mint_shrink+clip0`) ;
+- Chronos-2 et TimesFM 3 in-context par article (`*_in_context_grouped`, option `group_by`).
+
+```powershell
+python scripts/run_experiment.py --config configs/m5_smoke.yaml   # essai en quelques minutes (350 séries)
+python scripts/run_experiment.py --config configs/m5_subset.yaml  # GPU conseillé (2-3 h sur T4)
 ```
 
 Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipynb) (badge « Open in Colab » ci-dessus) lance les configs Chronos-2 in-context et à origines glissantes sur un GPU Colab, avec données, cache et résultats sur Google Drive. Le dépôt étant privé, il faut un secret Colab `GITHUB_TOKEN` (token fine-grained en lecture seule sur ce dépôt) pour le clone, et autoriser l'accès GitHub privé dans Colab pour que le badge ouvre le notebook.

@@ -16,6 +16,26 @@ Historical proportions come from the training panel only. Forecast proportions n
 for a grouped structure (e.g. TourismLarge: geography x purpose) `nested_levels` picks one
 chain of nested levels, by default the first one in the order of the tags.
 
+Large hierarchies (`LOWRANK_METHODS`)
+-------------------------------------
+The same OLS / WLS / MinT forecasts, computed without any n x n matrix, for hierarchies such
+as M5 where n is in the thousands. With S = [A; I_m] (aggregates first, bottom last) and the
+constraint matrix C = [I_{n-m}, -A] (C y = 0 for coherent y), the projection above is also
+
+    y_tilde = y_hat - W C' (C W C')^{-1} C y_hat          (Wickramasuriya et al., 2019)
+
+and every W used here is a diagonal plus a low-rank term, W = diag(d) + U U':
+OLS d = 1; WLS-struct d = number of bottom series under each node; WLS-var d = mean squared
+residuals; MinT-shrink d = lambda * diag(e e' / T), U = sqrt((1 - lambda) / T) e (n, T).
+Only C W C' ((n-m) x (n-m)) is formed and solved; A is used as a sparse matrix, and the
+shrinkage intensity lambda is computed from T x T Gram matrices. Results equal the dense
+functions up to rounding (tests/test_reconciliation.py).
+
+Intermittent series (zero residuals over the whole window) have d = 0, which makes W
+singular. The dense functions use a pseudo-inverse; the low-rank ones floor d at
+1e-8 * mean(d > 0), so such a series is all but left unchanged. Series with a constant
+residual are left out of the correlation sums of lambda instead of turning it into NaN.
+
 Shapes
 ------
 S      : (n, m)  summing matrix, n = all series, m = bottom-level series
@@ -28,6 +48,7 @@ from __future__ import annotations
 from itertools import pairwise
 
 import numpy as np
+from scipy import linalg, sparse
 
 
 def _projection(S: np.ndarray, W: np.ndarray) -> np.ndarray:
@@ -178,6 +199,91 @@ def td_fcst_prop(S: np.ndarray, y_hat: np.ndarray, chain: list[np.ndarray]) -> n
             top[kids] = share * top[p]
     return S @ top[n - m :]
 
+
+# ----------------------------------------------------------------------------- low rank
+def _aggregation(S: np.ndarray) -> sparse.csr_matrix:
+    """A in S = [A; I_m] (the aggregation rows), as a sparse matrix."""
+    n, m = S.shape
+    if not np.array_equal(S[n - m :], np.eye(m)):
+        raise ValueError("the last m rows of S must be the identity (bottom series last)")
+    return sparse.csr_matrix(S[: n - m])
+
+
+def project_lowrank(
+    S: np.ndarray, y_hat: np.ndarray, d: np.ndarray, U: np.ndarray | None = None
+) -> np.ndarray:
+    """y_hat - W C' (C W C')^{-1} C y_hat with W = diag(d) + U U' (see the module docstring)."""
+    A = _aggregation(S)
+    k = A.shape[0]
+    d = np.asarray(d, dtype=float)
+    pos = d[d > 0]
+    d = np.maximum(d, 1e-8 * (pos.mean() if pos.size else 1.0))
+    Cy = y_hat[:k] - A @ y_hat[k:]
+    CWC = (A.multiply(d[k:][None, :]) @ A.T).toarray()
+    CWC[np.diag_indices(k)] += d[:k]
+    if U is not None:
+        CU = U[:k] - A @ U[k:]
+        CWC += CU @ CU.T
+    try:
+        X = linalg.solve(CWC, Cy, assume_a="pos")
+    except (linalg.LinAlgError, ValueError):
+        X = linalg.lstsq(CWC, Cy)[0]
+    corr = d[:, None] * np.vstack([X, -(A.T @ X)])
+    if U is not None:
+        corr += U @ (CU.T @ X)
+    return y_hat - corr
+
+
+def shrinkage_lowrank(resid: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """(d, U, lambda) with diag(d) + U U' = `shrinkage_covariance(resid)` (uncentred version).
+
+    Uses only (T, T) Gram matrices, so the memory is O(n T + T^2) instead of O(n^2).
+    """
+    x = resid.T.astype(float)  # (T, n)
+    T = x.shape[0]
+    var = (x**2).mean(axis=0)
+    sd = np.sqrt(var)
+    xs = x / np.where(sd > 0, sd, 1.0)
+    # centred correlations, as np.corrcoef in the dense version (constant columns left out)
+    zc = xs - xs.mean(axis=0)
+    norm = np.sqrt((zc**2).sum(axis=0))
+    ok = norm > 1e-12 * np.maximum(1.0, np.abs(xs).max(axis=0))
+    zc = np.where(ok, zc / np.where(ok, norm, 1.0), 0.0)
+    G = zc @ zc.T
+    d_sum = (G**2).sum() - ok.sum()  # sum over i != j of corr_ij^2
+    xs2 = xs**2
+    s1 = (xs2.sum(axis=1) ** 2).sum() - (xs2**2).sum()  # sum_{i != j} (xs2' xs2)_ij
+    H = xs @ xs.T
+    s2 = (H**2).sum() - (xs2.sum(axis=0) ** 2).sum()  # sum_{i != j} (xs' xs)_ij^2
+    v_sum = (s1 - s2 / T) / (T * (T - 1))
+    lam = float(np.clip(v_sum / max(d_sum, 1e-12), 0.0, 1.0))
+    return lam * var, np.sqrt((1 - lam) / T) * x.T, lam
+
+
+def ols_lowrank(S: np.ndarray, y_hat: np.ndarray) -> np.ndarray:
+    return project_lowrank(S, y_hat, np.ones(S.shape[0]))
+
+
+def wls_struct_lowrank(S: np.ndarray, y_hat: np.ndarray) -> np.ndarray:
+    return project_lowrank(S, y_hat, S.sum(axis=1))
+
+
+def wls_var_lowrank(S: np.ndarray, y_hat: np.ndarray, resid: np.ndarray) -> np.ndarray:
+    return project_lowrank(S, y_hat, np.nanmean(resid**2, axis=1))
+
+
+def mint_shrink_lowrank(S: np.ndarray, y_hat: np.ndarray, resid: np.ndarray) -> np.ndarray:
+    d, U, _ = shrinkage_lowrank(resid)
+    return project_lowrank(S, y_hat, d, U)
+
+
+LOWRANK_METHODS = {
+    "bu": bottom_up,
+    "ols": ols_lowrank,
+    "wls_struct": wls_struct_lowrank,
+    "wls_var": wls_var_lowrank,
+    "mint_shrink": mint_shrink_lowrank,
+}
 
 TD_METHODS = {
     "td_avg_prop": td_avg_prop,
