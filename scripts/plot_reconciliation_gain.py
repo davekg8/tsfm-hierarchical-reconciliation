@@ -3,7 +3,7 @@
     python scripts/plot_reconciliation_gain.py \
         --table docs/results/tourism_large/data/recon_gain/gain_table.csv \
         --by-origin docs/results/tourism_large/data/recon_gain/gain_by_origin.csv \
-        --out docs/results/tourism_large/figures --prefix fig12_gain_mint
+        --out docs/results/tourism_large/figures --prefix fig12_gain_mint [--box]
 
 Une image par métrique : une barre par modèle, gain relatif (%) de --method sur les
 prévisions de base (moyenne), un point par origine si --by-origin est donné ; la référence
@@ -16,6 +16,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 NAMES = {
@@ -166,6 +167,124 @@ def plot(g, by_origin, models, ref, metric, method, path, note, last_year):
     plt.close(fig)
 
 
+def plot_box(g, by_origin, models, ref, metric, method, path, note):
+    """Boxplot des gains annuels par modèle ; losange et chiffre = moyenne (gain_table)."""
+    g = g.set_index("model").reindex(models).dropna(subset=["gain"])
+    means = 100 * g["gain"]
+    labels = [NAMES.get(m, m) for m in g.index]
+    data = [100 * by_origin.loc[by_origin["model"] == m, "gain"].to_numpy() for m in g.index]
+    fig, ax = plt.subplots(figsize=(5.4, 6.75), dpi=200)  # 1080 x 1350 px
+    y = list(range(len(data)))[::-1]
+    bp = ax.boxplot(
+        data,
+        positions=y,
+        orientation="horizontal",
+        widths=0.55,
+        whis=(0, 100),
+        patch_artist=True,
+        showfliers=False,
+        zorder=2,
+        medianprops={"color": INK, "lw": 2},
+        whiskerprops={"color": MUTED, "lw": 1.2},
+        capprops={"color": MUTED, "lw": 1.2},
+    )
+    for patch, m in zip(bp["boxes"], g.index):
+        patch.set(facecolor=REF if m == ref else TSFM, edgecolor=MUTED, lw=1)
+    ax.scatter(means, y, marker="D", s=40, color="white", edgecolors=INK, linewidths=1.3, zorder=4)
+    allv = [*np.concatenate(data), *means, 0]
+    lo, hi = min(allv), max(allv)
+    pad = 0.06 * (hi - lo)
+    col = hi + 0.36 * (hi - lo)
+    ax.set_xlim(lo - pad, col + 0.02 * (hi - lo))
+    for yi, v in zip(y, means):
+        ax.text(
+            col,
+            yi,
+            f"{v:+.1f} %".replace(".", ",").replace("-", "−"),
+            va="center",
+            ha="right",
+            fontsize=13,
+            color=INK,
+            fontweight="bold",
+        )
+    ax.set_yticks(y, labels, fontsize=12, color=INK)
+    _axes_style(ax, lo, hi, pad)
+    mname = METHOD_NAMES.get(method, method)
+    _header(fig, mname, metric)
+    fig.text(
+        0.06,
+        0.89,
+        f"Boîte : les {len(data[0])} années de test (trait = médiane,",
+        fontsize=10.5,
+        color=MUTED,
+        ha="left",
+        va="top",
+    )
+    fig.text(
+        0.06,
+        0.862,
+        "boîte = moitié centrale, moustaches = min et max).",
+        fontsize=10.5,
+        color=MUTED,
+        ha="left",
+        va="top",
+    )
+    fig.text(
+        0.06,
+        0.834,
+        "◇ et chiffre : moyenne des années.",
+        fontsize=10.5,
+        color=MUTED,
+        ha="left",
+        va="top",
+    )
+    fig.subplots_adjust(left=0.36, right=0.96, top=0.79, bottom=0.17)
+    fig.text(0.06, 0.025, note, fontsize=9.5, color=MUTED, ha="left")
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+
+
+def _axes_style(ax, lo, hi, pad):
+    ax.axvline(0, color=INK, lw=1, zorder=1)
+    ax.set_xticks([t for t in ax.get_xticks() if lo - pad <= t <= hi + pad])
+    ax.grid(axis="x", color=GRID, lw=0.8, zorder=0)
+    ax.xaxis.set_major_formatter(lambda x, _: f"{x:+.0f} %".replace("-", "−") if x else "0")
+    ax.tick_params(axis="x", labelsize=10, colors=MUTED, length=0)
+    for s in ("top", "right", "left", "bottom"):
+        ax.spines[s].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    for x, txt, ha, color in (
+        (0.5, "◀ erreur plus faible  ", "right", BETTER),
+        (0.5, "  erreur plus forte ▶", "left", WORSE),
+    ):
+        ax.text(
+            x,
+            -0.085,
+            txt,
+            transform=ax.transAxes,
+            ha=ha,
+            va="top",
+            fontsize=11,
+            color=color,
+            fontweight="bold",
+        )
+
+
+def _header(fig, mname, metric):
+    fig.text(
+        0.06,
+        0.965,
+        f"Impact de {mname} sur le {METRIC_NAMES.get(metric, metric)}, par modèle",
+        fontsize=15.5,
+        fontweight="bold",
+        color=INK,
+        ha="left",
+        va="top",
+    )
+    sub = f"Variation de l'erreur après {mname}, par rapport aux prévisions de base"
+    fig.text(0.06, 0.918, sub, fontsize=10.5, color=MUTED, ha="left", va="top")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--table", required=True, help="gain_table.csv")
@@ -175,6 +294,7 @@ def main() -> None:
     p.add_argument("--ref", default="ets_clip")
     p.add_argument("--models", nargs="*", default=DEFAULT_MODELS)
     p.add_argument("--by-origin", help="gain_by_origin.csv : ajoute un point par année")
+    p.add_argument("--box", action="store_true", help="boxplots des années (avec --by-origin)")
     p.add_argument("--last-year", type=int, default=2016, help="année de test de l'origine 0")
     p.add_argument(
         "--note",
@@ -187,6 +307,10 @@ def main() -> None:
     bo = pd.read_csv(args.by_origin) if args.by_origin else None
     for metric, g in t[t["method"] == args.method].groupby("metric", sort=False):
         o = None if bo is None else bo[(bo["metric"] == metric) & (bo["method"] == args.method)]
+        if args.box:
+            path = out / f"{args.prefix}_box_{metric}.png"
+            plot_box(g, o, args.models, args.ref, metric, args.method, path, args.note)
+            continue
         path = out / f"{args.prefix}_{metric}.png"
         plot(g, o, args.models, args.ref, metric, args.method, path, args.note, args.last_year)
 

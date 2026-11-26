@@ -622,6 +622,8 @@ variantes (non calculé pour Chronos-2 série par série, absent de la campagne 
 
 ![Impact de MinT sur le RMSSE, par modèle](figures/fig12_gain_mint_rmsse.png)
 ![Impact de MinT sur le MASE, par modèle](figures/fig12_gain_mint_mase.png)
+![Impact de MinT sur le RMSSE, boxplot des 12 années](figures/fig12_gain_mint_box_rmsse.png)
+![Impact de MinT sur le MASE, boxplot des 12 années](figures/fig12_gain_mint_box_mase.png)
 
 ### Test sur le gain lui-même : la réconciliation aide-t-elle plus ou moins qu'avec ETS ?
 
