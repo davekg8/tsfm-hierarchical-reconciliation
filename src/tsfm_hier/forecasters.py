@@ -269,8 +269,17 @@ def timesfm(
         if mode == "in_context":
 
             def predict(inputs):
-                outs = model.predict_batch([x.astype(np.float32) for x in inputs], horizon=h)
-                return [np.asarray(o.forecast, dtype=float).reshape(-1, h) for o in outs]
+                # TimesFM 3 wants the same number of variates in every input of a batch:
+                # one call per group size.
+                res: list = [None] * len(inputs)
+                for size in sorted({len(x) for x in inputs}):
+                    idx = [i for i, x in enumerate(inputs) if len(x) == size]
+                    outs = model.predict_batch(
+                        [inputs[i].astype(np.float32) for i in idx], horizon=h
+                    )
+                    for i, o in zip(idx, outs):
+                        res[i] = np.asarray(o.forecast, dtype=float).reshape(-1, h)
+                return res
 
             return BaseForecast(_by_groups(predict, Y, series_groups(Y.shape[0], ids, group_by)))
         outs = model.predict_batch([y.astype(np.float32) for y in Y], horizon=h)
@@ -423,9 +432,7 @@ FORECASTERS = {
     "croston_sba": croston_sba,
     # In context by groups of series (pass group_by in model_kwargs; see series_groups)
     "chronos2_in_context_grouped": lambda *a, **k: chronos2(*a, mode="in_context", **k),
-    "timesfm3_in_context_grouped": lambda *a, **k: timesfm(
-        *a, version="3", mode="in_context", **k
-    ),
+    "timesfm3_in_context_grouped": lambda *a, **k: timesfm(*a, version="3", mode="in_context", **k),
 }
 # Every base model with a cleaned context, for a fair comparison with chronos2_*_clip.
 for _name in (

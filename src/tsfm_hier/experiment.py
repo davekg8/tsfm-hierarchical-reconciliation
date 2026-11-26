@@ -89,7 +89,9 @@ def reconcile(
     the chain of nested levels (forecast proportions). ``engine="lowrank"`` computes OLS /
     WLS / MinT without n x n matrices. A ``+clip0`` suffix sets negative values to zero."""
     if method.endswith("+clip0"):
-        return np.clip(reconcile(method[: -len("+clip0")], S, base, y_train, chain, engine), 0, None)
+        return np.clip(
+            reconcile(method[: -len("+clip0")], S, base, y_train, chain, engine), 0, None
+        )
     if engine not in ("dense", "lowrank"):
         raise ValueError(f"unknown reconciler {engine!r}")
     if method == "none":
@@ -137,8 +139,11 @@ def evaluate(
         if weights is not None:
             row["wrmsse"] = float((sub["w"] * sub["rmsse"].fillna(0.0)).sum())
         rows.append(row)
-    overall = {"level": "Overall", "mase": per_series["mase"].mean(),
-               "rmsse": per_series["rmsse"].mean()}
+    overall = {
+        "level": "Overall",
+        "mase": per_series["mase"].mean(),
+        "rmsse": per_series["rmsse"].mean(),
+    }
     if weights is not None:
         overall["wrmsse"] = float(np.mean([r["wrmsse"] for r in rows]))
     rows.append(overall)
@@ -172,7 +177,9 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
         from .m5 import dollar_sales
 
         dollars = dollar_sales(data_dir, **cfg.get("dataset_kwargs", {}))
-    weights = {c: level_weights(dollars, c, ids, tags) for c in cutoffs} if cfg.get("wrmsse") else {}
+    weights = (
+        {c: level_weights(dollars, c, ids, tags) for c in cutoffs} if cfg.get("wrmsse") else {}
+    )
 
     out = Path(out_dir) / data.label(cfg)
     (out / "cache").mkdir(parents=True, exist_ok=True)
