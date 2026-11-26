@@ -106,7 +106,7 @@ Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipyn
 - Das et al. (2024). *A decoder-only foundation model for time-series forecasting* (TimesFM).
 - Woo et al. (2024). *Unified training of universal time series forecasting transformers* (Moirai).
 
-Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé et [docs/related_work.md](docs/related_work.md) pour l'état de l'art, la liste de lecture et le positionnement du projet.
+Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé et [docs/related_work.md](docs/related_work.md) pour l'état de l'art, la liste de lecture et le positionnement du projet. Les échecs, pièges et résultats négatifs sont recensés dans [docs/failures_and_lessons.md](docs/failures_and_lessons.md).
 
 ## Licence
 
