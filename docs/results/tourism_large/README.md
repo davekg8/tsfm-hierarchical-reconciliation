@@ -620,8 +620,8 @@ variantes (non calculé pour Chronos-2 série par série, absent de la campagne 
 | TimesFM 2.5 | 0,709 | +4,4 % | +0,5 % (ns) | +0,4 % (ns) | −1,5 % | −1,0 % | −1,9 % (ns) |
 | Moirai 2 small | 0,713 | +4,3 % | +1,0 % (ns) | +1,0 % (ns) | −1,5 % | −0,9 % | −2,0 % (ns) |
 
-![Gain de MinT en RMSSE par modèle](figures/fig12_gain_mint_rmsse.png)
-![Gain de MinT en MASE par modèle](figures/fig12_gain_mint_mase.png)
+![Impact de MinT sur le RMSSE, par modèle](figures/fig12_gain_mint_rmsse.png)
+![Impact de MinT sur le MASE, par modèle](figures/fig12_gain_mint_mase.png)
 
 ### Test sur le gain lui-même : la réconciliation aide-t-elle plus ou moins qu'avec ETS ?
 
