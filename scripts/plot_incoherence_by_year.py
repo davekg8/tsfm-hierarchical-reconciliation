@@ -92,8 +92,15 @@ def plot(d, models, last_year, path, level, dataset):
         labelcolor=INK,
     )
     fig.text(
-        0.06, 0.965, "Incohérence des prévisions de base,\npar année de test",
-        fontsize=15.5, fontweight="bold", color=INK, ha="left", va="top", linespacing=1.2,
+        0.06,
+        0.965,
+        "Incohérence des prévisions de base,\npar année de test",
+        fontsize=15.5,
+        fontweight="bold",
+        color=INK,
+        ha="left",
+        va="top",
+        linespacing=1.2,
     )
     n_lev = d.attrs.get("n_levels")
     scope = f"niveau {level}" if level else f"moyenne des {n_lev} niveaux agrégés"
