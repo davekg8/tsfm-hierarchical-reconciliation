@@ -27,6 +27,13 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Gain de la réconciliation, modèle par modèle (section 1 octies, 26/11).** Chaque modèle
+  comparé à lui-même, ETS comme cas normal. En RMSSE, **MinT aide les modèles de fondation
+  autant qu'ETS** (−1,0 à −2,0 % contre −1,1 %, différence non significative). En MASE,
+  **MinT ne coûte rien à ETS (+0,4 %) mais coûte +2,8 à +3,5 % aux modèles de fondation**
+  (différence significative pour 5 modèles sur 6). Bottom-Up, neutre pour ETS, leur fait
+  perdre 3 à 4 % : ils sont bien meilleurs en haut de la hiérarchie que la somme de leurs
+  prévisions du bas.
 - **Autres TSFM et Top-Down (section 1 septies, 26/11).** TimesFM 2.5, TimesFM 3 (série par
   série et in-context) et Moirai 2 battent tous ETS nettoyé en MASE (−3,5 à −4,9 %, 70 à 83 %
   des séries), mais pas en RMSSE. **TimesFM 3 in-context talonne Chronos-2 in-context** (écart
@@ -560,6 +567,141 @@ in-context), pas en erreur quadratique ; et **la réconciliation MinT reste util
 en RMSSE, au prix du MASE. Les deux modèles in-context se valent et sont les meilleures bases
 pour MinT. Top-Down n'est pas une alternative : à proportions historiques, il est nettement
 le pire ; à proportions des prévisions, il est moins bon que MinT en RMSSE.
+
+## 1 octies. Combien la réconciliation apporte-t-elle, modèle par modèle ? (12 origines)
+
+Les sections précédentes comparent surtout « modèle de fondation contre ETS ». Cette
+comparaison ne dit pas ce que la réconciliation apporte. Ici, chaque modèle est comparé
+**à lui-même** : erreur des prévisions de base, puis erreur après chaque méthode, et gain
+relatif. ETS sert de cas normal, celui pour lequel MinT a été conçu et validé dans la
+littérature. La question devient : **la réconciliation aide-t-elle un modèle de fondation
+autant, plus ou moins qu'elle aide ETS ?**
+
+Aucun nouveau calcul de prévision : tout vient des CSV des campagnes 12 origines et TSFM
+(`data/12origins/`, `data/tsfm_zoo/`), relus par
+[`scripts/reconciliation_gain.py`](../../../scripts/reconciliation_gain.py) (module
+[`recon_gain.py`](../../../src/tsfm_hier/recon_gain.py)). Le même script resservira pour M5.
+Résultats : [`data/recon_gain/`](data/recon_gain/) (gain global, par niveau, par origine,
+tests). Toutes les versions sont nettoyées (k = 5), 555 séries, 12 années de test (2005-2016).
+
+**Définitions.** Pour un modèle m et une méthode r, le gain est
+G(m, r) = moyenne des 12 origines de l'erreur après r / moyenne de l'erreur de base − 1
+(négatif = la méthode améliore). La comparaison à ETS porte sur la **différence de gains**
+D = G(modèle de fondation, r) − G(ETS, r), en points de pourcentage (négatif = la méthode aide
+plus le modèle de fondation qu'ETS).
+
+### Tableau central : erreur de base et gain de chaque méthode
+
+« (ns) » : gain non significatif dans le temps (test t sur les 12 gains annuels, p ajustée
+par Holm < 0,05 sinon). TD = Top-Down par proportions des prévisions, la meilleure des trois
+variantes (non calculé pour Chronos-2 série par série, absent de la campagne TSFM).
+
+**MASE (erreur absolue)**
+
+| Modèle | Base | BU | TD | OLS | WLS-struct | WLS-var | MinT |
+|---|---|---|---|---|---|---|---|
+| **ETS** | 0,765 | −0,3 % (ns) | +0,8 % (ns) | +11,5 % | +4,4 % | +0,2 % (ns) | +0,4 % (ns) |
+| Chronos-2 in-context | 0,723 | +4,2 % | +3,6 % | +12,1 % | +6,5 % | +1,6 % | +3,5 % |
+| Chronos-2 série par série | 0,730 | +3,8 % | – | +15,0 % | +6,6 % | +1,3 % | +3,1 % |
+| TimesFM 3 in-context | 0,728 | +2,8 % | +2,7 % | +11,7 % | +6,1 % | +1,5 % | +3,3 % |
+| TimesFM 3 série par série | 0,732 | +3,4 % | +2,8 % | +11,7 % | +6,0 % | +1,2 % | +2,9 % |
+| TimesFM 2.5 | 0,738 | +3,8 % | +2,6 % | +10,8 % | +5,5 % | +1,1 % | +2,8 % |
+| Moirai 2 small | 0,738 | +4,1 % | +3,2 % | +12,2 % | +5,9 % | +1,2 % | +2,9 % |
+
+**RMSSE (erreur quadratique)**
+
+| Modèle | Base | BU | TD | OLS | WLS-struct | WLS-var | MinT |
+|---|---|---|---|---|---|---|---|
+| **ETS** | 0,706 | +0,1 % (ns) | +0,3 % (ns) | +4,1 % | +0,7 % | −0,8 % | **−1,1 %** |
+| Chronos-2 in-context | 0,699 | +4,2 % | +1,3 % (ns) | +0,5 % (ns) | −1,2 % | −0,6 % | −1,5 % (ns) |
+| Chronos-2 série par série | 0,704 | +4,0 % | – | +2,1 % (ns) | −1,2 % | −0,8 % | −1,6 % (ns) |
+| TimesFM 3 in-context | 0,699 | +3,1 % | +0,8 % (ns) | +1,6 % (ns) | −0,6 % (ns) | −0,5 % | −1,0 % (ns) |
+| TimesFM 3 série par série | 0,704 | +3,7 % | +1,0 % (ns) | +1,4 % (ns) | −1,1 % (ns) | −0,9 % | −1,5 % (ns) |
+| TimesFM 2.5 | 0,709 | +4,4 % | +0,5 % (ns) | +0,4 % (ns) | −1,5 % | −1,0 % | −1,9 % (ns) |
+| Moirai 2 small | 0,713 | +4,3 % | +1,0 % (ns) | +1,0 % (ns) | −1,5 % | −0,9 % | −2,0 % (ns) |
+
+![Impact de MinT sur le RMSSE, par modèle](figures/fig12_gain_mint_rmsse.png)
+![Impact de MinT sur le MASE, par modèle](figures/fig12_gain_mint_mase.png)
+![Impact de MinT sur le RMSSE, boxplot des 12 années](figures/fig12_gain_mint_box_rmsse.png)
+![Impact de MinT sur le MASE, boxplot des 12 années](figures/fig12_gain_mint_box_mase.png)
+
+### Test sur le gain lui-même : la réconciliation aide-t-elle plus ou moins qu'avec ETS ?
+
+D = G(modèle de fondation) − G(ETS), en points de %, intervalle bootstrap à 95 % sur les
+origines, p du test t sur les 12 différences annuelles (Holm sur les 48 tests de la
+famille). D > 0 : la méthode aide **moins** (ou pénalise plus) le modèle de fondation qu'ETS.
+
+| Modèle de fondation | Métrique | BU | WLS-struct | WLS-var | MinT |
+|---|---|---|---|---|---|
+| Chronos-2 in-context | MASE | +4,5 [+3,2 ; +5,6], p = 0,001 | +2,1 [+1,3 ; +2,9], p = 0,010 | +1,4 [+1,0 ; +1,8], p = 0,001 | **+3,1** [+1,9 ; +4,4], p = 0,010 |
+| | RMSSE | +4,2 [+3,3 ; +5,0], p < 0,001 | **−1,9** [−2,2 ; −1,6], p < 0,001 | +0,2 [0,0 ; +0,3], p = 1 | −0,5 [−1,1 ; +0,2], p = 1 |
+| Chronos-2 série par série | MASE | +4,1 [+2,9 ; +5,2], p = 0,002 | +2,2 [+1,4 ; +3,0], p = 0,007 | +1,1 [+0,7 ; +1,5], p = 0,007 | **+2,7** [+1,5 ; +4,0], p = 0,022 |
+| | RMSSE | +4,0 [+3,1 ; +4,7], p < 0,001 | **−1,9** [−2,3 ; −1,5], p < 0,001 | 0,0 [−0,2 ; +0,1], p = 1 | −0,6 [−1,3 ; +0,2], p = 1 |
+| TimesFM 3 in-context | MASE | +3,1 [+2,3 ; +3,7], p < 0,001 | +1,7 [+1,0 ; +2,5], p = 0,020 | +1,2 [+0,9 ; +1,5], p < 0,001 | **+3,0** [+1,9 ; +4,1], p = 0,007 |
+| | RMSSE | +3,1 [+2,5 ; +3,6], p < 0,001 | **−1,3** [−1,5 ; −1,0], p < 0,001 | +0,3 [+0,2 ; +0,4], p = 0,007 | 0,0 [−0,5 ; +0,6], p = 1 |
+| TimesFM 3 série par série | MASE | +3,7 [+2,5 ; +4,7], p = 0,004 | +1,6 [+0,8 ; +2,4], p = 0,033 | +1,0 [+0,6 ; +1,3], p = 0,006 | **+2,5** [+1,5 ; +3,6], p = 0,015 |
+| | RMSSE | +3,6 [+2,7 ; +4,4], p < 0,001 | **−1,8** [−2,1 ; −1,4], p < 0,001 | −0,1 [−0,2 ; +0,1], p = 1 | −0,4 [−1,0 ; +0,3], p = 1 |
+| TimesFM 2.5 | MASE | +4,1 [+2,9 ; +5,2], p = 0,002 | +1,1 [+0,5 ; +1,8], p = 0,065 | +0,8 [+0,5 ; +1,2], p = 0,020 | **+2,4** [+1,1 ; +3,7], p = 0,045 |
+| | RMSSE | +4,4 [+3,5 ; +5,2], p < 0,001 | **−2,2** [−2,5 ; −1,8], p < 0,001 | −0,2 [−0,4 ; −0,1], p = 0,52 | −0,8 [−1,6 ; +0,1], p = 1 |
+| Moirai 2 small | MASE | +4,4 [+3,2 ; +5,5], p = 0,001 | +1,5 [+0,6 ; +2,4], p = 0,064 | +1,0 [+0,5 ; +1,4], p = 0,019 | +2,5 [+1,0 ; +4,0], p = 0,064 |
+| | RMSSE | +4,3 [+3,5 ; +5,0], p < 0,001 | **−2,2** [−2,6 ; −1,8], p < 0,001 | −0,1 [−0,3 ; 0,0], p = 1 | −0,9 [−1,7 ; 0,0], p = 1 |
+
+Wilcoxon sur les 12 origines donne les mêmes conclusions (avec 12 points, sa plus petite p
+possible est 0,0005, d'où un plancher vers 0,03 après Holm). Toutes les colonnes sont dans
+[`gain_tests_origins.csv`](data/recon_gain/gain_tests_origins.csv), y compris OLS et les
+trois Top-Down.
+
+### Lecture
+
+- **En RMSSE, MinT aide les modèles de fondation à peu près autant qu'ETS.** Gain de −1,0 à
+  −2,0 % pour les modèles de fondation, −1,1 % pour ETS. La différence de gains (−0,9 à
+  0,0 point) n'est significative pour aucun modèle : on ne peut pas dire que MinT aide plus,
+  ni moins, un modèle de fondation qu'ETS. Pour ETS, le gain est très régulier (12 années
+  sur 12) ; pour les modèles de fondation, il est plus grand en moyenne mais plus variable
+  d'une année à l'autre (10 années sur 12), d'où l'absence de significativité dans le temps.
+  Les tests par série de la section 1 septies (DM par blocs p = 0,02 à 0,07) vont dans le même
+  sens : le gain existe, avec une incertitude temporelle.
+- **En MASE, MinT ne coûte rien à ETS (+0,4 %, non significatif) mais coûte +2,8 à +3,5 % aux
+  modèles de fondation.** Cette fois la différence est significative pour 5 modèles sur 6
+  (+2,4 à +3,1 points). C'est le résultat le plus net de la section : **la réconciliation
+  ne se comporte pas pareil sur un modèle de fondation que sur ETS**, et l'écart vient de
+  l'erreur absolue. Le mécanisme est celui de la section 4 : les modèles de fondation
+  prévoient une médiane, la somme des médianes du bas sous-estime le haut, MinT corrige
+  vers le haut ce qui rapproche de la moyenne (bon pour le RMSSE) et éloigne de la médiane
+  (mauvais pour le MASE). Par niveau, la perte se concentre au bas (Région × Motif, 304
+  séries) : +5,5 à +6,1 % pour les modèles de fondation contre +2,4 % pour ETS
+  ([`gain_by_level.csv`](data/recon_gain/gain_by_level.csv)).
+- **Bottom-Up est le cas le plus clair.** Pour ETS, sommer le bas ne change presque rien en
+  moyenne (−0,3 % MASE, +0,1 % RMSSE). Pour les modèles de fondation, c'est +2,8 à +4,4 %, et
+  au total (Pays) +49 à +73 % de MASE, contre +18 % pour ETS. Autrement dit, **les modèles de
+  fondation sont bien meilleurs en haut de la hiérarchie que la somme de leurs propres
+  prévisions du bas** : leur incohérence (section 1 septies) est surtout de l'information
+  utile en haut, que Bottom-Up jette.
+- **WLS-struct est la seule méthode qui aide nettement plus les modèles de fondation
+  qu'ETS, en RMSSE** (−1,3 à −2,2 points, significatif pour tous). Pour ETS, WLS-struct
+  dégrade même le RMSSE (+0,7 %). En MASE, il pénalise tout le monde, et plus les modèles de
+  fondation.
+- **OLS et Top-Down ne sont pas des options** : OLS dégrade le MASE de 11 à 15 % pour tous
+  les modèles ; Top-Down (proportions des prévisions) dégrade tout le monde en MASE, plus les
+  modèles de fondation (+1,9 à +2,9 points de plus qu'ETS), et ne gagne rien en RMSSE.
+- **Le meilleur couple reste un modèle de fondation.** Même pénalisés par MinT, les modèles
+  de fondation gardent un MASE après MinT (0,748 à 0,759) meilleur que celui d'ETS + MinT
+  (0,767), et un RMSSE après MinT (0,689 à 0,698) un peu meilleur que celui d'ETS + MinT
+  (0,699).
+
+**Limite.** Ces tests prennent l'année de test comme unité (12 points). Les tests par série
+sur la différence de gains (Wilcoxon sur 555 séries, Diebold-Mariano HAC et par blocs,
+bootstrap séries × origines) sont prêts dans le même script (`--config`), mais demandent le
+cache des prévisions, qui est sur Drive : à lancer sur Colab, quelques minutes sur CPU. Le
+bootstrap sur 12 origines seulement est un peu optimiste (intervalles trop étroits) ; c'est
+pourquoi le texte s'appuie sur le test t.
+
+**Verdict.** Mesurée modèle par modèle, la réconciliation n'apporte pas plus aux modèles
+de fondation qu'à ETS. Elle leur apporte autant en erreur quadratique (MinT : −1 à −2 %,
+contre −1,1 % pour ETS, différence non significative) et elle leur coûte davantage en erreur
+absolue (+3 % contre 0 %, différence significative). Bottom-Up, neutre pour ETS, leur fait
+perdre 3 à 4 %. Pour un modèle de fondation zero-shot, la réconciliation reste utile, mais
+c'est un arbitrage entre les deux métriques, pas un gain gratuit comme pour ETS en RMSSE.
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
