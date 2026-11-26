@@ -18,7 +18,7 @@ import pandas as pd
 import yaml
 
 from tsfm_hier.data import label
-from tsfm_hier.significance import load_losses, pairwise, ranking
+from tsfm_hier.significance import load_losses, load_weights, pairwise, ranking
 
 
 def parse(key: str) -> tuple[str, str]:
@@ -62,7 +62,10 @@ def main() -> None:
     out = Path(args.out_dir) / label(cfg) / "significance"
     out.mkdir(parents=True, exist_ok=True)
 
-    pw = pairwise(losses, pairs, ids, tags, cfg["horizon"], sig.get("n_boot", 2000), cfg["seed"])
+    weights = load_weights(cfg, args.data_dir)
+    pw = pairwise(
+        losses, pairs, ids, tags, cfg["horizon"], sig.get("n_boot", 2000), cfg["seed"], weights
+    )
     pw.to_csv(out / "pairwise.csv", index=False)
 
     ranks, infos = [], []
@@ -92,7 +95,7 @@ def main() -> None:
         "boot_p_holm",
         "share_a_better",
     ]
-    for metric in ("mase", "rmsse"):
+    for metric in ("mase", "rmsse") + (("wrmsse",) if weights is not None else ()):
         print(f"\n=== {metric.upper()} : tests appariés (p ajustées par Holm) ===")
         print(pw.loc[pw["metric"] == metric, cols].to_string(index=False))
     print("\n=== Rangs moyens, toutes séries ===")
