@@ -12,6 +12,7 @@ chiffres CPU et GPU sont identiques sur les origines communes.
 | Chronos-2 nettoyé | [`tourism_chronos2_clip.yaml`](../../../configs/tourism_chronos2_clip.yaml) | Chronos-2 (deux modes) avec et sans nettoyage des pics, ETS | 4 (tests 2013 à 2016) |
 | Tout nettoyé | [`tourism_clip_all.yaml`](../../../configs/tourism_clip_all.yaml) | les 5 modèles, chacun avec et sans nettoyage | 4 (tests 2013 à 2016) |
 | 12 origines | [`tourism_12origins.yaml`](../../../configs/tourism_12origins.yaml) | les 5 modèles, chacun avec et sans nettoyage | 12 (tests 2005 à 2016, GPU T4) |
+| Autres TSFM et Top-Down | [`tourism_tsfm_zoo.yaml`](../../../configs/tourism_tsfm_zoo.yaml) | TimesFM 2.5, TimesFM 3 (série par série et in-context), Moirai 2 small, avec et sans nettoyage, + ETS et Chronos-2 ; 3 variantes de Top-Down | 12 (tests 2005 à 2016, GPU) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
@@ -26,6 +27,14 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Autres TSFM et Top-Down (section 1 septies, 26/11).** TimesFM 2.5, TimesFM 3 (série par
+  série et in-context) et Moirai 2 battent tous ETS nettoyé en MASE (−3,5 à −4,9 %, 70 à 83 %
+  des séries), mais pas en RMSSE. **TimesFM 3 in-context talonne Chronos-2 in-context** (écart
+  non significatif) ; ce sont les deux meilleures bases. Tous les TSFM ont le même profil par
+  année (gros gain sur 2005-2013, à peu près nul sur 2014-2016). **MinT garde le même effet
+  sur chacun** (RMSSE −1 à −2 %, MASE +3 %). **Top-Down ne remplace pas MinT** : à
+  proportions historiques il est le pire (+20 % MASE), à proportions des prévisions il est
+  significativement moins bon que MinT en RMSSE (+1,4 à +2,9 %).
 - **12 origines (section 1 sexies, 25/11).** Sur 12 années de test (2005 à 2016), Chronos-2
   in-context nettoyé bat ETS nettoyé en MASE de **−5,4 %**, chaque année et sur 86 % des
   séries, et c'est **significatif dans le temps** (DM par blocs p = 0,003 après Holm). Mais
@@ -432,6 +441,126 @@ option est **Chronos-2 in-context + MinT**, avec un avantage sur ETS + MinT faib
 établi dans le temps. Et la réconciliation reste utile : elle améliore significativement le
 RMSSE des deux familles, au prix du MASE pour Chronos (prévision médiane).
 
+## 1 septies. D'autres modèles de fondation et Top-Down (12 origines)
+
+Config [`tourism_tsfm_zoo.yaml`](../../../configs/tourism_tsfm_zoo.yaml), lancée sur Colab
+(GPU) le 25/11/2026 au soir. Même protocole que la section 1 sexies (12 origines, tests 2005
+à 2016, 36 résidus à un pas par backtest, nettoyage des pics k = 5), avec quatre nouveaux
+modèles zero-shot, tous réduits à leur médiane comme Chronos :
+
+- **TimesFM 2.5** (Google, 200M), série par série ;
+- **TimesFM 3.0** (Google), série par série et **in-context** : comme Chronos-2, il accepte la
+  hiérarchie entière en une entrée multivariée (attention entre séries) ;
+- **Moirai 2.0 small** (Salesforce), série par série.
+
+Et trois variantes de **Top-Down** en plus des 6 méthodes habituelles : proportions
+historiques moyennes (`td_avg_prop`), proportions des moyennes historiques (`td_prop_avg`) et
+proportions des prévisions (`td_fcst_prop`, Athanasopoulos et al., 2009), cette dernière le
+long de la hiérarchie géographique Pays > État > Zone > Région > Région × Motif (TourismLarge
+étant groupé, il faut choisir un arbre). CSV : [`data/tsfm_zoo/`](data/tsfm_zoo/).
+
+**Contrôle.** ETS nettoyé et Chronos-2 in-context nettoyé, relus depuis le cache, redonnent
+exactement les chiffres de la section 1 sexies (MASE 0,765 et 0,723 ; RMSSE avec MinT 0,699
+et 0,689). Durée GPU : environ 1 h par variante de TimesFM 2.5, 12 min pour TimesFM 3, 2 min
+pour Moirai.
+
+### Précision moyenne, toutes séries (555), 12 origines (versions nettoyées)
+
+| Modèle | MASE sans réconc. | MASE + MinT | RMSSE sans réconc. | RMSSE + MinT | Incohérence des bases |
+|---|---|---|---|---|---|
+| Naïf saisonnier | 0,938 | 0,943 | 0,876 | 0,870 | 0,02 |
+| ETS | 0,765 | 0,767 | 0,706 | 0,699 | 0,08 |
+| **Chronos-2 in-context** | **0,723** | 0,748 | 0,699 | **0,689** | 0,13 |
+| TimesFM 3 in-context | 0,728 | 0,752 | 0,699 | 0,691 | 0,11 |
+| TimesFM 3 série par série | 0,732 | 0,753 | 0,704 | 0,694 | 0,11 |
+| TimesFM 2.5 | 0,738 | 0,758 | 0,709 | 0,696 | 0,12 |
+| Moirai 2 small | 0,738 | 0,759 | 0,713 | 0,698 | 0,13 |
+
+Le nettoyage des pics ne change presque rien pour les nouveaux modèles (au plus 0,002 de
+MASE), comme pour Chronos-2.
+
+### Tests appariés, toutes séries, 12 origines (p ajustées par Holm sur 270 tests par type)
+
+| Comparaison (A contre B) | Métrique | Écart A/B | IC 95 % bootstrap | Séries où A gagne | Wilcoxon | DM blocs |
+|---|---|---|---|---|---|---|
+| TimesFM 3 in-context contre ETS | MASE | **−4,9 %** | [−6,7 ; −3,2] % | 83 % | **5·10⁻⁵⁴** | **0,009** |
+| | RMSSE | −1,1 % | [−2,6 ; +0,2] % | 54 % | 0,05 | 1 |
+| TimesFM 2.5 contre ETS | MASE | **−3,5 %** | [−5,3 ; −1,9] % | 72 % | **10⁻³⁰** | 0,08 |
+| | RMSSE | +0,4 % | [−1,0 ; +1,6] % | 40 % | 0,02 | 1 |
+| Moirai 2 contre ETS | MASE | **−3,5 %** | [−5,5 ; −1,7] % | 70 % | **7·10⁻²⁷** | 0,23 |
+| | RMSSE | +0,9 % | [−0,6 ; +2,2] % | 38 % | 2·10⁻⁵ (ETS mieux) | 0,74 |
+| TimesFM 3 in-context contre Chronos-2 in-context | MASE | +0,6 % | [0,0 ; +1,2] % | 44 % | 0,005 | 1 |
+| | RMSSE | −0,1 % | [−0,6 ; +0,5] % | 57 % | 0,20 | 1 |
+| TimesFM 3 : in-context contre série par série | MASE | −0,6 % | [−1,2 ; −0,1] % | 57 % | 4·10⁻⁶ | 1 |
+| | RMSSE | −0,8 % | [−1,3 ; −0,2] % | 67 % | 10⁻¹² | 1 |
+| TimesFM 3 in-context + MinT contre ETS + MinT | MASE | **−2,1 %** | [−3,0 ; −1,2] % | 68 % | **10⁻²²** | **0,02** |
+| | RMSSE | −1,0 % | [−2,0 ; −0,2] % | 61 % | 3·10⁻⁸ | 1 |
+| TimesFM 2.5 + MinT contre ETS + MinT | MASE | −1,2 % | [−2,0 ; −0,5] % | 63 % | 8·10⁻⁸ | 0,04 |
+| Moirai 2 + MinT contre ETS + MinT | MASE | −1,1 % | [−1,9 ; −0,3] % | 61 % | 10⁻⁵ | 0,38 |
+| MinT contre aucune, TimesFM 3 in-context | MASE | **+3,3 %** (MinT pire) | [+2,1 ; +4,6] % | 29 % | **10⁻²⁸** | **0,004** |
+| | RMSSE | **−1,0 %** | [−1,6 ; −0,3] % | 66 % | **4·10⁻¹⁹** | **0,02** |
+| MinT contre aucune, TimesFM 2.5 | MASE | +2,8 % | [+1,4 ; +4,3] % | 41 % | 4·10⁻¹⁰ | 0,09 |
+| | RMSSE | −1,9 % | [−2,8 ; −0,8] % | 72 % | 5·10⁻³¹ | 0,07 |
+| MinT contre aucune, Moirai 2 | MASE | +2,9 % | [+1,3 ; +4,6] % | 39 % | 2·10⁻¹¹ | 0,19 |
+| | RMSSE | **−2,0 %** | [−2,9 ; −0,9] % | 73 % | **3·10⁻³⁷** | **0,047** |
+| Top-Down (prop. des prévisions) contre MinT, Chronos-2 in-context | MASE | +0,1 % | [−1,2 ; +1,6] % | 43 % | 1 | 1 |
+| | RMSSE | **+2,9 %** (TD pire) | [+2,1 ; +3,9] % | 28 % | **8·10⁻³⁴** | **0,001** |
+| idem, TimesFM 3 in-context | RMSSE | **+1,9 %** (TD pire) | [+1,3 ; +2,5] % | 29 % | **3·10⁻²⁷** | **2·10⁻⁴** |
+| idem, ETS | RMSSE | **+1,4 %** (TD pire) | [+0,9 ; +1,9] % | 34 % | **10⁻²¹** | **4·10⁻⁴** |
+| Top-Down (prop. des prévisions) contre BU, Chronos-2 in-context | MASE | −0,6 % | [−2,8 ; +2,3] % | 46 % | 1 | 1 |
+| | RMSSE | −2,8 % | [−4,6 ; −0,5] % | 72 % | 4·10⁻¹⁶ | 0,75 |
+
+![TSFM contre ETS par année](figures/fig11_tsfm_vs_ets_par_annee.png)
+
+**MCB, 555 séries (28 combinaisons modèle × méthode).** Aussi bons que le meilleur : en MASE,
+**Chronos-2 in-context** (rang moyen 7,1) et **TimesFM 3 in-context** (8,0), sans
+réconciliation ; en RMSSE, **Chronos-2 in-context + MinT** (7,1), **TimesFM 3 in-context +
+MinT** (8,1) et **TimesFM 3 série par série + MinT** (8,9). ETS + MinT est 10,7e.
+
+### Lecture
+
+- **Le résultat tient au-delà de Chronos.** Les quatre nouveaux TSFM battent ETS nettoyé en
+  MASE sur 70 à 83 % des séries (−3,5 à −4,9 %). Seul TimesFM 3 in-context le fait de façon
+  établie dans le temps (DM par blocs p = 0,009) ; pour TimesFM 2.5 et Moirai, l'avantage est
+  net entre séries mais pas d'une année sur l'autre. **En RMSSE, aucun TSFM ne bat ETS sans
+  réconciliation** : TimesFM 2.5 et Moirai sont même un peu moins bons (Moirai
+  significativement entre séries).
+- **Chronos-2 reste le meilleur, TimesFM 3 in-context le talonne.** L'écart entre eux
+  (+0,6 % MASE, −0,1 % RMSSE) n'est significatif ni dans le temps ni au bootstrap. Les deux
+  seuls modèles « in-context » sont les deux premiers en MASE ; mais pour TimesFM 3, le gain
+  de l'in-context sur le mode série par série (−0,6 à −0,8 %) n'est significatif qu'entre
+  séries, pas dans le temps (Chronos-2 : −0,95 %, établi).
+- **Le profil par année est le même pour tous les TSFM** (figure ci-dessus) : −4 à −10 % sur
+  2005-2013, à peu près 0 sur 2014-2016, où TimesFM 2.5 et Moirai passent même derrière ETS.
+  Quatre modèles de trois équipes, entraînés sur des corpus différents, ont le même
+  comportement : cela pèse plutôt pour l'explication **« historique court »** de la section
+  1 sexies que pour une contamination propre à Chronos-2 (sans l'exclure : les corpus
+  publics se recoupent).
+- **MinT garde le même effet sur chaque TSFM** : RMSSE −1,0 à −2,0 % (établi dans le temps
+  pour TimesFM 3 in-context et Moirai), MASE +2,8 à +3,3 % (MinT pire, établi pour TimesFM 3).
+  C'est le même mécanisme médiane / moyenne que pour Chronos (section 4) : il concerne tous les
+  TSFM qui prévoient une médiane.
+- **Top-Down ne remplace pas MinT.** Avec des proportions historiques, il est très mauvais
+  pour tout le monde (MASE 0,91 à 0,92, soit +20 % sur ETS) : la répartition fixe du total
+  ignore l'évolution des parts. Avec les proportions des prévisions, il fait à peu près comme
+  MinT en MASE (écart non significatif), mais il est **significativement moins bon en RMSSE**
+  pour tous les modèles testés (+1,4 à +2,9 %, établi dans le temps). Il améliore le RMSSE par
+  rapport à Bottom-Up pour les TSFM (−2,8 % pour Chronos-2, non établi dans le temps).
+  Par niveau, il se comporte bien sur la branche géographique qu'il suit (il garde le total
+  de base intact et change peu les États et les Zones), mais il est mauvais sur les niveaux par motif (Pays × Motif : MASE 1,12 à 1,30
+  contre 0,86 à 0,94 sans réconciliation) : avec une structure groupée, l'arbre choisi
+  sacrifie l'autre dimension. L'option `td_levels` permet de tester l'arbre par motif.
+- **Incohérence (H1).** Tous les TSFM sont 1,3 à 1,6 fois plus incohérents qu'ETS (0,10 à
+  0,13 contre 0,08). L'in-context de TimesFM 3 réduit un peu l'incohérence (0,109 contre
+  0,114 en série par série), celui de Chronos-2 non.
+
+**Verdict.** La conclusion de la section 1 sexies se généralise : les TSFM zero-shot battent
+ETS en erreur absolue sur TourismLarge (de façon établie pour Chronos-2 et TimesFM 3
+in-context), pas en erreur quadratique ; et **la réconciliation MinT reste utile pour tous**,
+en RMSSE, au prix du MASE. Les deux modèles in-context se valent et sont les meilleures bases
+pour MinT. Top-Down n'est pas une alternative : à proportions historiques, il est nettement
+le pire ; à proportions des prévisions, il est moins bon que MinT en RMSSE.
+
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
 ![Précision par niveau](figures/fig1_niveaux_concurrents.png)
@@ -580,8 +709,8 @@ médiane puis la moyenne des quantiles 0,1 à 0,9, et réconcilie les deux. Les 
 
 | Hypothèse | Verdict provisoire | Éléments |
 |---|---|---|
-| **H1** — les TSFM sont incohérents, d'une ampleur comparable à ETS | **Incohérents : oui. Comparables : non, 2 à 3 fois plus.** | Section 2. Cause identifiée : prévision médiane sur séries asymétriques. L'in-context ne corrige pas. |
-| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (4 origines) : RMSSE meilleur aux 4 origines (−0,9 à −3,8 %), MASE meilleur 1 fois sur 4. Sur 12 origines (nettoyés) : gain RMSSE de MinT significatif pour C2 (−1,5 %) comme pour ETS (−1,1 %), MASE dégradé significativement pour C2 (+3,5 %) seulement. |
+| **H1** — les TSFM sont incohérents, d'une ampleur comparable à ETS | **Incohérents : oui. Comparables : non, 2 à 3 fois plus.** | Section 2. Cause identifiée : prévision médiane sur séries asymétriques. L'in-context ne corrige pas. Sur 12 origines, tous les TSFM (Chronos-2, TimesFM, Moirai) sont 1,3 à 1,6 fois plus incohérents qu'ETS. |
+| **H2** — MinT améliore toujours les TSFM, mais moins qu'ETS | **Rejetée telle quelle.** En RMSSE, le gain est *plus grand* pour Chronos (−4,1 % contre −1,3 %) ; en MASE il est *négatif* (+1,3 %). | Une fois la médiane remplacée par la moyenne, le gain RMSSE de MinT sur Chronos (−1,8 %) se rapproche de celui d'ETS. Sur Chronos-2 in-context (4 origines) : RMSSE meilleur aux 4 origines (−0,9 à −3,8 %), MASE meilleur 1 fois sur 4. Sur 12 origines (nettoyés) : gain RMSSE de MinT significatif pour C2 (−1,5 %) comme pour ETS (−1,1 %), MASE dégradé significativement pour C2 (+3,5 %) seulement. Même effet sur TimesFM 2.5, TimesFM 3 et Moirai 2 (section 1 septies) : RMSSE −1 à −2 %, MASE +2,8 à +3,3 %. |
 | **H3** — le gain se concentre aux niveaux bas | **Plutôt rejetée.** | Le gain le plus net est aux niveaux intermédiaires et croisés (État, Zone, Région, État × Motif). Au bas, MinT améliore le RMSSE mais dégrade le MASE. Au total, l'effet est instable, souvent négatif. Confirmé sur 12 origines : MinT dégrade le niveau Pays de 2 à 5 % pour C2 comme pour ETS. |
 | **H4** — la réconciliation probabiliste améliore le CRPS | **Non testée.** | Le pipeline n'enregistre pas encore de quantiles ni de CRPS. |
 
@@ -616,5 +745,5 @@ MASE / RMSSE) : la réconciliation reste utile une fois l'in-context utilisé.
    Reste à départager « historique court » et « contamination » pour les années anciennes,
    par exemple en tronquant le contexte de Chronos-2 aux 84 derniers mois à toutes les
    origines, ou en vérifiant les corpus de pré-entraînement.
-6. Ensuite seulement : groupes d'environ 100 séries pour Chronos-2, TimesFM, Moirai,
-   Top-Down, puis M5.
+6. ~~TimesFM, Moirai, Top-Down~~ : fait (section 1 septies). Reste à essayer Top-Down le
+   long de l'arbre par motif (`td_levels`), puis passer à M5.
