@@ -119,15 +119,31 @@ def croston_sba(Y, h, ids, dates, freq, **_) -> BaseForecast:
     return _statsforecast(CrostonSBA(), Y, h, ids, dates, freq, fitted=False)
 
 
-def series_groups(n: int, ids, group_by: str | None) -> list[np.ndarray]:
+def series_groups(
+    n: int,
+    ids,
+    group_by: str | None,
+    group_size: int | None = None,
+    group_seed: int = 0,
+) -> list[np.ndarray]:
     """Row indices of each in-context group (see the module docstring).
 
     group_by=None: a single group with every series. Otherwise series are grouped by the
     first match of the regex in their id, in order of first appearance; the series without a
     match form one last group.
+
+    group_size: groups of at most this many series. With ``group_by=None`` the n series are
+    shuffled (seed ``group_seed``) and cut into ceil(n / group_size) groups of near-equal size:
+    a control with no hierarchical structure. With a ``group_by`` regex, each regex group larger
+    than ``group_size`` is cut, in row order, into near-equal chunks.
     """
+    if group_size is not None and group_size < 1:
+        raise ValueError(f"group_size must be >= 1, got {group_size}")
     if group_by is None:
-        return [np.arange(n)]
+        if group_size is None:
+            return [np.arange(n)]
+        rows = np.random.default_rng(group_seed).permutation(n)
+        return [np.sort(g) for g in np.array_split(rows, -(-n // group_size))]
     if ids is None:
         raise ValueError("group_by needs the series ids")
     pattern = re.compile(group_by)
@@ -136,8 +152,10 @@ def series_groups(n: int, ids, group_by: str | None) -> list[np.ndarray]:
     for i, u in enumerate(ids):
         hit = pattern.search(str(u))
         (keys.setdefault(hit.group(0), []) if hit else rest).append(i)
-    groups = [np.array(v) for v in keys.values()]
-    return groups + ([np.array(rest)] if rest else [])
+    groups = [np.array(v) for v in keys.values()] + ([np.array(rest)] if rest else [])
+    if group_size is None:
+        return groups
+    return [c for g in groups for c in np.array_split(g, -(-len(g) // group_size))]
 
 
 def _by_groups(predict, Y: np.ndarray, groups: list[np.ndarray]) -> np.ndarray:
@@ -353,6 +371,8 @@ def chronos2(
     batch_size: int = 256,
     clip_spikes: float | None = None,
     group_by: str | None = None,
+    group_size: int | None = None,
+    group_seed: int = 0,
     ids=None,
     **_,
 ) -> BaseForecast:
@@ -365,7 +385,8 @@ def chronos2(
     the one-step residuals are also computed in context (one (n, t) input per origin).
 
     ``group_by``: in ``in_context`` mode, one input per group of series (see `series_groups`)
-    instead of one input with the whole hierarchy.
+    instead of one input with the whole hierarchy; ``group_size`` caps the size of the groups,
+    or alone gives random groups of that size (see `series_groups`).
 
     ``clip_spikes``: if set, isolated spikes in the context are removed first, with this k
     (see `clip_outliers`).
@@ -376,7 +397,7 @@ def chronos2(
     if clip_spikes is not None:
         Y = clip_outliers(Y, clip_spikes)
     if mode == "in_context":
-        groups = series_groups(Y.shape[0], ids, group_by)
+        groups = series_groups(Y.shape[0], ids, group_by, group_size, group_seed)
         bs = max(batch_size, max(len(g) for g in groups))
 
         def predict(inputs):

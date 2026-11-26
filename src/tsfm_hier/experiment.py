@@ -16,6 +16,9 @@ Options of a config used for large or intermittent hierarchies (M5), all optiona
   "Overall" is the mean over the levels (the competition score);
 - ``reconciler``: ``dense`` (default, n x n matrices) or ``lowrank`` (OLS / WLS / MinT without
   any n x n matrix, see `reconciliation.LOWRANK_METHODS`);
+- ``model_kwargs.<name>.forecaster``: the entry of `FORECASTERS` that model ``<name>`` runs
+  (default: ``<name>`` itself). Several variants of one forecaster (e.g. Chronos-2 in context
+  with different groupings) then get their own names, hence their own cache files;
 - methods may end in ``+clip0``: the reconciled forecast with negative values set to zero
   (no longer exactly coherent, but valid for sales).
 """
@@ -186,7 +189,8 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
 
     results, coherence_rows, resid_rows = [], [], []
     for model in cfg["models"]:
-        kwargs = cfg.get("model_kwargs", {}).get(model, {})
+        kwargs = dict(cfg.get("model_kwargs", {}).get(model, {}))
+        forecaster = FORECASTERS[kwargs.pop("forecaster", model)]
         for k, cutoff in enumerate(cutoffs):
             y_train, y_test = Y[:, :cutoff], Y[:, cutoff : cutoff + h]
             tag = f"{model}_h{h}_cut{cutoff}_{rcfg['source']}{rcfg['n_resid']}"
@@ -198,7 +202,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
             else:
                 t0 = time.perf_counter()
                 base, used = base_forecast(
-                    FORECASTERS[model],
+                    forecaster,
                     y_train,
                     h,
                     resid_source=rcfg["source"],
