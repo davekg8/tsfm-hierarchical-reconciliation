@@ -1,0 +1,49 @@
+# Sensibilité au pic de décembre 2013 : les regroupements de tourism_c2_groups.yaml SANS
+# nettoyage des pics, sur les 3 origines dont le contexte contient ce pic (tests 2014, 2015,
+# 2016). À comparer aux variantes _clip des mêmes années.
+#   python scripts/run_experiment.py --config configs/tourism_c2_groups_raw.yaml --out-dir results/c2_groups_raw
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 3
+origin_step: 12
+models:
+  - ets
+  - chronos2_univariate
+  - c2_ic_zone
+  - c2_ic_state
+  - c2_ic_purpose
+  - c2_ic_rand32
+  - c2_ic_rand128
+  - chronos2_in_context
+model_kwargs:
+  c2_ic_zone:
+    forecaster: chronos2_in_context_grouped
+    group_by: '^[A-Z]{2}(?=[A-Z]?(?:All|Hol|Vis|Bus|Oth)$)'
+  c2_ic_state:
+    forecaster: chronos2_in_context_grouped
+    group_by: '^[A-Z](?=[A-Z]{0,2}(?:All|Hol|Vis|Bus|Oth)$)'
+  c2_ic_purpose:
+    forecaster: chronos2_in_context_grouped
+    group_by: '(?:All|Hol|Vis|Bus|Oth)$'
+  c2_ic_rand32:
+    forecaster: chronos2_in_context_grouped
+    group_size: 32
+    group_seed: 0
+  c2_ic_rand128:
+    forecaster: chronos2_in_context_grouped
+    group_size: 128
+    group_seed: 0
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
+# Noms de cache sans hash des model_kwargs : chaque variante a déjà son propre nom de modèle.
+cache_kwargs_in_key: false

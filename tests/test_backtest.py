@@ -216,3 +216,37 @@ def test_with_clipped_context_keeps_raw_fitted_residuals():
     # ...but its residuals are measured against the raw series, spike included.
     assert clean.resid[0, 40 - 12] > 1000
     np.testing.assert_allclose(clean.resid[1], raw.resid[1])
+
+
+def test_run_model_alias_uses_named_forecaster_and_own_cache(tmp_path, monkeypatch):
+    """model_kwargs.<name>.forecaster: two variants of one forecaster, each with its kwargs."""
+    Y = synthetic_panel()
+    dates = pd.date_range("2000-01-01", periods=T, freq="MS")
+    Y_df = pd.DataFrame(
+        {"unique_id": np.repeat(IDS, T), "ds": np.tile(dates, len(IDS)), "y": Y.ravel()}
+    )
+    tags = {"Total": ["Total"], "Mid": ["A", "B"], "Bottom": ["AA", "AB", "BA", "BB"]}
+    monkeypatch.setattr(
+        experiment, "load_dataset", lambda cfg, d: (Y_df, pd.DataFrame(S, index=IDS), tags)
+    )
+    seen = []
+
+    def fake(Ytr, h, shift=0.0, **_):
+        seen.append(shift)
+        return BaseForecast(np.repeat(Ytr[:, -1:], h, axis=1) + shift)
+
+    monkeypatch.setitem(FORECASTERS, "fake", fake)
+    cfg = {
+        "dataset": "Synthetic",
+        "horizon": 6,
+        "season": 12,
+        "models": ["v0", "v1"],
+        "model_kwargs": {"v0": {"forecaster": "fake"}, "v1": {"forecaster": "fake", "shift": 1.0}},
+        "residuals": {"source": "backtest", "n_resid": 4},
+        "reconciliation": ["none"],
+    }
+    experiment.run(cfg, data_dir=str(tmp_path), out_dir=str(tmp_path))
+    assert set(seen) == {0.0, 1.0}
+    cache = sorted(p.name.split("_h")[0] for p in (tmp_path / "Synthetic" / "cache").iterdir())
+    assert cache == ["v0", "v1"]
+    assert cfg["model_kwargs"]["v1"]["forecaster"] == "fake"  # config left untouched

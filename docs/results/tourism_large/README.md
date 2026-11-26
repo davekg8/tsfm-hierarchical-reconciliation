@@ -27,6 +27,13 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Taille des groupes de Chronos-2 in-context (section 1 nonies, 26/11).** Découper les 555
+  séries en sous-arbres (zones, États, motifs) ou en groupes aléatoires de 32 à 128 séries ne
+  change presque rien : tous à moins de 1 % de MASE et de RMSSE. La hiérarchie entière en une
+  entrée reste la meilleure (de 0,3 à 0,6 % devant les petits groupes, significatif dans le
+  temps). Des groupes aléatoires font aussi bien que des sous-arbres de même taille.
+  L'incohérence (14 à 15 %) et l'apport de MinT ne bougent pas. Sans nettoyage, le pic de
+  décembre 2013 dégrade 2014 de 12 à 16 % quel que soit le groupe.
 - **Gain de la réconciliation, modèle par modèle (section 1 octies, 26/11).** Chaque modèle
   comparé à lui-même, ETS comme cas normal. En RMSSE, **MinT aide les modèles de fondation
   autant qu'ETS** (−1,0 à −2,0 % contre −1,1 %, différence non significative). En MASE,
@@ -702,6 +709,122 @@ contre −1,1 % pour ETS, différence non significative) et elle leur coûte dav
 absolue (+3 % contre 0 %, différence significative). Bottom-Up, neutre pour ETS, leur fait
 perdre 3 à 4 %. Pour un modèle de fondation zero-shot, la réconciliation reste utile, mais
 c'est un arbitrage entre les deux métriques, pas un gain gratuit comme pour ETS en RMSSE.
+
+## 1 nonies. Chronos-2 in-context : la taille des groupes compte-t-elle ? (12 origines)
+
+**Question.** Jusqu'ici, Chronos-2 in-context reçoit les 555 séries de TourismLarge en une
+seule entrée multivariée. Un relecteur objecte que le modèle a été pré-entraîné sur des
+groupes plus petits et qu'une entrée de 555 séries pourrait le desservir. Le papier
+Chronos-2 étendu (Ansari et al., arXiv 2610.41956, §6.5) fait d'ailleurs la même chose que
+nous sur Tourism-M (toute la hiérarchie en un groupe, réconciliation Bottom-Up seulement). Le
+texte que nous avons lu ne donne ni taille maximale de groupe au pré-entraînement ni courbe
+de précision selon la taille du groupe : nous mesurons donc directement.
+
+**Protocole.** Config [`tourism_c2_groups.yaml`](../../../configs/tourism_c2_groups.yaml),
+12 années de test (2005-2016), contexte nettoyé des pics (k = 5), mêmes résidus (36 prévisions
+à un pas, calculées avec le même regroupement) et mêmes réconciliations que la section 1 sexies.
+Seule change la façon de découper les 555 séries en entrées :
+
+| Regroupement | Groupes | Taille | Contenu d'un groupe |
+|---|---|---|---|
+| Série par série | 555 | 1 | une série |
+| Par zone | 28 | 10 à 45 | une zone, ses régions et leurs croisements avec les motifs ; + 1 groupe des 40 séries Total / État |
+| Aléatoire, 32 max. | 18 | 30-31 | séries tirées au hasard (graine 0), sans structure |
+| Par État | 8 | 5 à 135 | un État et tout son sous-arbre ; + 1 groupe des 5 séries Total |
+| Par motif | 5 | 111 | l'arbre géographique complet d'un motif (All, Hol, Vis, Bus, Oth) |
+| Aléatoire, 128 max. | 5 | 111 | séries tirées au hasard, même taille que par motif |
+| Hiérarchie entière | 1 | 555 | tout (protocole des sections précédentes) |
+
+Les variantes « série par série » et « hiérarchie entière » ont été recalculées sur CPU : elles
+retrouvent au chiffre près les valeurs GPU de la section 1 sexies. Code :
+`series_groups(group_by, group_size, group_seed)` et l'option `model_kwargs.<nom>.forecaster`
+([`experiment.py`](../../../src/tsfm_hier/experiment.py)). Analyse :
+[`scripts/analyze_c2_groups.py`](../../../scripts/analyze_c2_groups.py), CSV dans
+[`data/c2_groups/`](data/c2_groups/), figures dans [`figures/c2_groups/`](figures/c2_groups/).
+
+### Résultats, toutes séries (555), moyenne des 12 années
+
+| Regroupement | MASE | RMSSE | RMSSE + MinT | MinT sur RMSSE | MinT sur MASE | Incohérence | Temps CPU |
+|---|---|---|---|---|---|---|---|
+| ETS (référence) | 0,765 | 0,706 | 0,699 | −1,1 % | +0,3 % | 9,5 % | 2 min |
+| Série par série | 0,730 | 0,704 | 0,693 | −1,6 % | +3,1 % | 14,1 % | 33 min |
+| Par zone | 0,728 | 0,704 | 0,692 | −1,7 % | +3,3 % | 14,9 % | 32 min |
+| Aléatoire, 32 max. | 0,726 | 0,702 | 0,690 | −1,7 % | +3,3 % | 15,2 % | 30 min |
+| Par État | 0,725 | 0,701 | 0,690 | −1,6 % | +3,4 % | 14,9 % | 30 min |
+| Par motif | 0,724 | 0,700 | 0,689 | −1,6 % | +3,5 % | 15,0 % | 30 min |
+| Aléatoire, 128 max. | 0,724 | 0,700 | 0,689 | −1,6 % | +3,4 % | 15,0 % | 30 min |
+| Hiérarchie entière | **0,723** | **0,699** | **0,689** | −1,5 % | +3,5 % | 14,9 % | 33 min |
+
+Incohérence : écart relatif des prévisions de base à la somme du bas, moyenne des 7 niveaux
+agrégés. Temps : prévision + 36 résidus à un pas, somme des 12 origines, CPU 4 cœurs.
+
+Tests appariés (DM par blocs sur les 12 années, Wilcoxon sur les 555 séries,
+[`significance/pairwise.csv`](data/c2_groups/significance/pairwise.csv)), base sans
+réconciliation :
+
+| Comparaison (MASE) | Écart | Séries où A gagne | DM blocs p | Wilcoxon p |
+|---|---|---|---|---|
+| Par zone / hiérarchie entière | +0,6 % | 40 % | 0,001 | < 0,001 |
+| Par État / hiérarchie entière | +0,3 % | 44 % | 0,004 | < 0,001 |
+| Aléatoire 32 / hiérarchie entière | +0,4 % | 38 % | < 0,001 | < 0,001 |
+| Par motif / hiérarchie entière | +0,05 % | 52 % | 0,59 | 0,78 |
+| Par zone / aléatoire 32 | +0,2 % | 49 % | 0,05 | 0,04 |
+| Par zone / série par série | −0,3 % | 56 % | 0,03 | < 0,001 |
+
+Mêmes conclusions en RMSSE et après MinT (par zone + MinT : +0,5 % de RMSSE contre la
+hiérarchie entière + MinT, p < 0,001).
+
+### Lecture
+
+- **La taille des groupes ne change presque rien.** Tous les regroupements tiennent dans 1 %
+  de MASE et de RMSSE. Les écarts sont minuscules mais réguliers : ils vont dans le même sens
+  presque chaque année (figure 08), d'où la significativité.
+- **Plus de contexte fait (un peu) mieux, pas moins bien.** La hiérarchie entière en une
+  entrée est la meilleure ; les petits groupes (≈ 32 séries, la taille supposée du
+  pré-entraînement) perdent 0,4 à 0,6 %. L'objection du relecteur ne se vérifie pas sur
+  TourismLarge : 555 séries en une entrée ne dégradent pas Chronos-2.
+- **La structure compte moins que la taille.** Des groupes tirés au hasard font aussi bien
+  que des sous-arbres de même taille (aléatoire 128 ≈ par motif ; aléatoire 32 légèrement
+  meilleur que par zone). Le gain de l'in-context ne vient donc pas surtout de la cohérence
+  parent-enfants à l'intérieur d'un groupe, mais du nombre de séries voisines vues.
+- **L'incohérence ne dépend pas du regroupement** (14,1 à 15,2 %, contre 9,5 % pour ETS). Même
+  la hiérarchie entière, où chaque parent voit tous ses enfants, n'est pas plus cohérente que
+  série par série. C'est l'opposé du papier Chronos-2 sur Tourism-M (15,2 % → 4,4 %) ;
+  la différence de mesure (la leur est définie en annexe, que nous n'avons pas pu lire) et de
+  données (contexte nettoyé ici) reste à éclaircir avant de conclure.
+- **L'apport de MinT est le même pour tous** : −1,5 à −1,7 % de RMSSE, +3,1 à +3,5 % de MASE.
+  Le regroupement ne remplace pas la réconciliation, et ne change pas ce qu'elle apporte.
+- **Temps de calcul.** Sur CPU, le regroupement ne change pas le coût (30 à 33 min pour les
+  12 origines) : l'essentiel est le backtest à un pas, identique pour tous. Sur GPU, la seule
+  contrainte est la mémoire (la hiérarchie entière tient sur une T4 pour 555 séries ; pour
+  M5 il faut des groupes, voir `m5_subset.yaml`).
+
+### Sensibilité au pic de décembre 2013
+
+Les mêmes regroupements sans nettoyage des pics
+([`tourism_c2_groups_raw.yaml`](../../../configs/tourism_c2_groups_raw.yaml), tests 2014 à
+2016, les trois années dont le contexte contient le pic isolé de décembre 2013 sur DOth /
+DAOth, voir section 1 ter). Écart de MASE, sans nettoyage contre avec
+([`sensitivity_spike.csv`](data/c2_groups/sensitivity_spike.csv)) :
+
+| Regroupement | MASE 2014 | MASE 2014-2016 | RMSSE + MinT 2014 |
+|---|---|---|---|
+| ETS | +4,0 % | +4,2 % | +0,8 % |
+| Série par série | +6,9 % | +2,3 % | +2,3 % |
+| Par zone | +13,8 % | +4,6 % | +5,8 % |
+| Aléatoire, 32 max. | +14,8 % | +4,8 % | +4,7 % |
+| Par État | +12,3 % | +4,1 % | +4,7 % |
+| Par motif | +15,9 % | +5,3 % | +5,5 % |
+| Aléatoire, 128 max. | +15,8 % | +5,1 % | +5,6 % |
+| Hiérarchie entière | +14,1 % | +4,5 % | +4,7 % |
+
+- **Des groupes plus petits ne protègent pas du pic.** Dès qu'il y a du contexte partagé, le
+  pic dégrade le MASE de 2014 de 12 à 16 %, deux fois plus que série par série (+6,9 %),
+  même dans des groupes de 30 séries ou dans un sous-arbre d'État. La meilleure protection
+  reste le nettoyage du contexte, pas le découpage.
+- Le regroupement par État fait un peu mieux (+12,3 %) : le pic, sur deux séries de l'État D,
+  n'atteint alors que les 85 séries de cet État. Un groupe aléatoire de 32 séries, qui peut
+  contenir l'une de ces séries sans rapport avec les autres, fait moins bien (+14,8 %).
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 

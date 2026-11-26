@@ -147,6 +147,20 @@ def test_level_weights_and_wrmsse():
     assert by.loc["Overall", "wrmsse"] == pytest.approx(by["wrmsse"].iloc[:-1].mean())
 
 
+def test_series_groups_random_partition():
+    groups = series_groups(10, None, None, group_size=4, group_seed=1)
+    assert [len(g) for g in groups] == [4, 3, 3]
+    assert sorted(np.concatenate(groups).tolist()) == list(range(10))
+    again = series_groups(10, None, None, group_size=4, group_seed=1)
+    assert all((a == b).all() for a, b in zip(groups, again))
+
+
+def test_series_groups_cap_size_of_regex_groups():
+    ids = ["Total", "A1", "A2", "A3", "A4", "B1"]
+    groups = series_groups(6, ids, "^[AB]", group_size=2)
+    assert [g.tolist() for g in groups] == [[1, 2], [3, 4], [5], [0]]
+
+
 # ----------------------------------------------------------------------------- point forecasts
 def test_point_from_quantiles_mean_and_median():
     from scipy import stats
