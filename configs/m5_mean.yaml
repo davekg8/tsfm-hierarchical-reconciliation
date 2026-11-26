@@ -1,0 +1,100 @@
+# M5, run principal : comme configs/m5_subset.yaml (même sous-échantillon de 2 114 séries sur
+# 12 niveaux, mêmes métriques M5, même réconciliation), mais avec trois corrections :
+#
+#   1. prévision ponctuelle des TSFM = moyenne de leur fonction quantile (modèles *_mean, voir
+#      forecasters.point_from_quantiles) au lieu de la médiane : sur des ventes à ~70 % de zéros
+#      la médiane du bas vaut presque toujours 0 et la somme des médianes ne fait que ~70 % des
+#      ventes (run m5_subset), ce qui fausse Bottom-Up, l'incohérence et le gain de MinT ;
+#   2. les quantiles complets (grille de chaque modèle) et ceux du backtest à un pas sont gardés
+#      dans le cache : on peut recalculer une autre prévision ponctuelle, le CRPS ou la
+#      couverture sans relancer les modèles ;
+#   3. résidus symétriques : ETS et le naïf n'utilisent que leurs 28 derniers résidus ajustés
+#      (fitted_window), comme les 28 résidus de backtest des TSFM ; le lambda de MinT est
+#      enregistré dans residuals.csv.
+#
+# Le cache est partagé avec m5_subset (même dossier M5_ipd20_s42) : naïf, ETS et Croston sont
+# relus pour les 3 premières origines ; les 7 modèles *_mean tournent sur les 6 origines.
+#
+# Coût sur Colab T4 : voir le commentaire de n_origins.
+#   python scripts/run_experiment.py    --config configs/m5_mean.yaml
+#   python scripts/significance_tests.py --config configs/m5_mean.yaml
+dataset: M5
+dataset_kwargs:
+  items_per_dept: 20
+  seed: 42
+horizon: 28
+season: 7
+metric_season: 1
+trim_leading_zeros: true
+wrmsse: true
+# 6 origines (tests d_1802-1969, option B choisie par David le 26/11) : ~90 min par origine
+# pour les 7 TSFM sur T4, soit ~9 h. Chaque prévision est mise en cache dès qu'elle est
+# calculée : si la session Colab coupe, relancer le notebook reprend où il s'était arrêté.
+n_origins: 6
+origin_step: 28
+reconciler: lowrank
+models:
+  # Références (relues depuis le cache de m5_subset)
+  - seasonal_naive
+  - ets
+  - croston_sba
+  # TSFM, prévision = moyenne des quantiles (à calculer), du plus utile au moins utile
+  - chronos2_in_context_grouped_mean
+  - timesfm3_in_context_grouped_mean
+  - timesfm25_mean
+  - moirai2_small_mean
+  - chronos2_univariate_mean
+  - timesfm3_univariate_mean
+  - chronos_bolt_base_mean
+  # Les TSFM en médiane ne sont pas repris ici : sur 6 origines ils coûteraient ~3 h de plus.
+  # La comparaison médiane / moyenne est faite sur 3 origines (docs/results/m5_median_pitfall.md).
+model_kwargs:
+  chronos2_in_context_grouped_mean:
+    group_by: '[A-Z]+_\d_\d{3}'   # m5.ITEM_REGEX : une entrée par article
+  timesfm3_in_context_grouped_mean:
+    group_by: '[A-Z]+_\d_\d{3}'
+residuals:
+  source: auto
+  n_resid: 28
+  fitted_window: 28
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+  - mint_shrink+clip0
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 1000
+  pairs:
+    # Les TSFM (moyenne) face à ETS et Croston, sans puis avec MinT
+    - [chronos2_in_context_grouped_mean/none, ets/none]
+    - [timesfm3_in_context_grouped_mean/none, ets/none]
+    - [timesfm25_mean/none, ets/none]
+    - [moirai2_small_mean/none, ets/none]
+    - [chronos2_in_context_grouped_mean/none, croston_sba/none]
+    - [chronos2_in_context_grouped_mean/mint_shrink, ets/mint_shrink]
+    - [timesfm3_in_context_grouped_mean/mint_shrink, ets/mint_shrink]
+    - [timesfm25_mean/mint_shrink, ets/mint_shrink]
+    # L'in-context (par article) aide-t-il ?
+    - [chronos2_in_context_grouped_mean/none, chronos2_univariate_mean/none]
+    - [timesfm3_in_context_grouped_mean/none, timesfm3_univariate_mean/none]
+    # MinT et Bottom-Up apportent-ils encore un gain ?
+    - [chronos2_in_context_grouped_mean/mint_shrink, chronos2_in_context_grouped_mean/none]
+    - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
+    - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
+    - [ets/mint_shrink, ets/none]
+    - [chronos2_in_context_grouped_mean/bu, chronos2_in_context_grouped_mean/none]
+    - [chronos2_in_context_grouped_mean/td_fcst_prop, chronos2_in_context_grouped_mean/mint_shrink]
+  ranking:
+    models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped_mean,
+             timesfm3_in_context_grouped_mean, timesfm25_mean, moirai2_small_mean,
+             chronos2_univariate_mean, timesfm3_univariate_mean, chronos_bolt_base_mean]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

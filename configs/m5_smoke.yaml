@@ -1,4 +1,4 @@
-# Essai rapide de configs/m5_subset.yaml : 2 articles par rayon (14 articles, 350 séries, les 12
+# Essai rapide de configs/m5_mean.yaml : 2 articles par rayon (14 articles, 350 séries, les 12
 # niveaux), 1 origine, 3 résidus par backtest. Sert à vérifier en quelques minutes que tous
 # les modèles tournent sur M5 (chiffres sans valeur statistique). Résultats dans
 # results/M5_ipd2_s42/ (cache séparé de celui de m5_subset.yaml).
@@ -19,21 +19,22 @@ models:
   - seasonal_naive
   - ets
   - croston_sba
-  - chronos2_in_context_grouped
-  - chronos2_univariate
-  - timesfm3_in_context_grouped
-  - timesfm3_univariate
-  - moirai2_small
-  - chronos_bolt_base
-  - timesfm25
+  - chronos2_in_context_grouped_mean
+  - chronos2_univariate_mean
+  - timesfm3_in_context_grouped_mean
+  - timesfm3_univariate_mean
+  - moirai2_small_mean
+  - chronos_bolt_base_mean
+  - timesfm25_mean
 model_kwargs:
-  chronos2_in_context_grouped:
+  chronos2_in_context_grouped_mean:
     group_by: '[A-Z]+_\d_\d{3}'   # m5.ITEM_REGEX : une entrée par article
-  timesfm3_in_context_grouped:
+  timesfm3_in_context_grouped_mean:
     group_by: '[A-Z]+_\d_\d{3}'
 residuals:
   source: auto
   n_resid: 3
+  fitted_window: 3
 reconciliation:
   - none
   - bu
@@ -54,26 +55,26 @@ significance:
   n_boot: 200
   pairs:
     # Les TSFM face à ETS, sans puis avec MinT
-    - [chronos2_in_context_grouped/none, ets/none]
-    - [timesfm3_in_context_grouped/none, ets/none]
-    - [timesfm25/none, ets/none]
-    - [moirai2_small/none, ets/none]
-    - [chronos2_in_context_grouped/mint_shrink, ets/mint_shrink]
-    - [timesfm3_in_context_grouped/mint_shrink, ets/mint_shrink]
+    - [chronos2_in_context_grouped_mean/none, ets/none]
+    - [timesfm3_in_context_grouped_mean/none, ets/none]
+    - [timesfm25_mean/none, ets/none]
+    - [moirai2_small_mean/none, ets/none]
+    - [chronos2_in_context_grouped_mean/mint_shrink, ets/mint_shrink]
+    - [timesfm3_in_context_grouped_mean/mint_shrink, ets/mint_shrink]
     # Face à Croston (référence des séries intermittentes)
-    - [chronos2_in_context_grouped/none, croston_sba/none]
+    - [chronos2_in_context_grouped_mean/none, croston_sba/none]
     # L'in-context (par article) aide-t-il ?
-    - [chronos2_in_context_grouped/none, chronos2_univariate/none]
-    - [timesfm3_in_context_grouped/none, timesfm3_univariate/none]
+    - [chronos2_in_context_grouped_mean/none, chronos2_univariate_mean/none]
+    - [timesfm3_in_context_grouped_mean/none, timesfm3_univariate_mean/none]
     # MinT apporte-t-il encore un gain ?
-    - [chronos2_in_context_grouped/mint_shrink, chronos2_in_context_grouped/none]
-    - [timesfm3_in_context_grouped/mint_shrink, timesfm3_in_context_grouped/none]
-    - [timesfm25/mint_shrink, timesfm25/none]
+    - [chronos2_in_context_grouped_mean/mint_shrink, chronos2_in_context_grouped_mean/none]
+    - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
+    - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
     - [ets/mint_shrink, ets/none]
     # Top-Down et Bottom-Up face à MinT
-    - [chronos2_in_context_grouped/td_fcst_prop, chronos2_in_context_grouped/mint_shrink]
-    - [chronos2_in_context_grouped/bu, chronos2_in_context_grouped/mint_shrink]
+    - [chronos2_in_context_grouped_mean/td_fcst_prop, chronos2_in_context_grouped_mean/mint_shrink]
+    - [chronos2_in_context_grouped_mean/bu, chronos2_in_context_grouped_mean/mint_shrink]
   ranking:
-    models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped, chronos2_univariate,
-             timesfm3_in_context_grouped, moirai2_small, chronos_bolt_base, timesfm25]
+    models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped_mean, chronos2_univariate_mean,
+             timesfm3_in_context_grouped_mean, moirai2_small_mean, chronos_bolt_base_mean, timesfm25_mean]
     methods: [none, bu, td_fcst_prop, mint_shrink]

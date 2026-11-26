@@ -58,8 +58,56 @@ import pandas as pd
 
 @dataclass
 class BaseForecast:
+    """Point forecasts (``mean``), residuals and, for the foundation models, quantiles.
+
+    quantiles       : (n, Q, h) forecast quantiles at ``levels`` (the model's own grid)
+    resid_quantiles : (n, Q, k) one-step quantiles of the backtest behind ``resid``, so that
+                      residuals can be rebuilt for another point forecast (see
+                      `point_from_quantiles`) without calling the model again
+    """
+
     mean: np.ndarray
     resid: np.ndarray | None = None
+    quantiles: np.ndarray | None = None
+    levels: np.ndarray | None = None
+    resid_quantiles: np.ndarray | None = None
+
+
+POINTS = ("median", "mean")
+
+
+def point_from_quantiles(q: np.ndarray, levels, how: str = "mean") -> np.ndarray:
+    """Point forecast from quantiles q (n, Q, ...) at increasing ``levels`` (axis 1).
+
+    ``median``: the quantile at 0.5 (linear interpolation if 0.5 is not on the grid).
+    ``mean``: the integral of the quantile function over (0, 1), E[Y] = int_0^1 Q(p) dp,
+    with Q linear between the levels and flat beyond the first and last level (trapezoids).
+    On a grid that stops at 0.9 the flat right tail underestimates the mean of a skewed law
+    (on 0.01 ... 0.99 an exponential law gives 1.008 for 1), but unlike the median it adds up
+    across series: on intermittent sales (M5) the median of most bottom series is
+    0 and their sum falls far below the total.
+    """
+    lv = np.asarray(levels, dtype=float)
+    q = np.asarray(q, dtype=float)
+    if how == "median":
+        j = int(np.searchsorted(lv, 0.5))
+        if j < len(lv) and np.isclose(lv[j], 0.5):
+            return q[:, j]
+        w = (0.5 - lv[j - 1]) / (lv[j] - lv[j - 1])
+        return (1 - w) * q[:, j - 1] + w * q[:, j]
+    if how != "mean":
+        raise ValueError(f"point must be one of {POINTS}, got {how!r}")
+    shape = (1, -1) + (1,) * (q.ndim - 2)
+    mid = 0.5 * (q[:, 1:] + q[:, :-1]) * np.diff(lv).reshape(shape)
+    return q[:, 0] * lv[0] + mid.sum(axis=1) + q[:, -1] * (1 - lv[-1])
+
+
+def _with_point(q: np.ndarray, levels, point: str) -> BaseForecast:
+    """BaseForecast from quantiles (n, Q, h): point forecast and the quantiles kept."""
+    lv = np.asarray(levels, dtype=float)
+    order = np.argsort(lv)
+    q, lv = np.asarray(q, dtype=float)[:, order], lv[order]
+    return BaseForecast(point_from_quantiles(q, lv, point), quantiles=q, levels=lv)
 
 
 def seasonal_naive(Y: np.ndarray, h: int, season: int, fitted: bool = True, **_) -> BaseForecast:
@@ -141,9 +189,9 @@ def series_groups(n: int, ids, group_by: str | None) -> list[np.ndarray]:
 
 
 def _by_groups(predict, Y: np.ndarray, groups: list[np.ndarray]) -> np.ndarray:
-    """Stack the (n_g, h) forecasts of `predict([Y[g] for g in groups])` back in row order."""
+    """Stack the (n_g, ...) forecasts of `predict([Y[g] for g in groups])` back in row order."""
     parts = predict([Y[g] for g in groups])
-    out = np.empty((Y.shape[0], parts[0].shape[1]))
+    out = np.empty((Y.shape[0], *parts[0].shape[1:]))
     for g, p in zip(groups, parts):
         out[g] = p
     return out
@@ -164,14 +212,17 @@ def _chronos_pipeline(model_id: str):
     return _CHRONOS_CACHE[model_id]
 
 
-def _chronos_mean(pipe, contexts: list[np.ndarray], h: int, batch_size: int) -> np.ndarray:
+def _chronos_quantiles(pipe, contexts: list[np.ndarray], h: int, batch_size: int) -> np.ndarray:
+    """Chronos-Bolt quantiles (n, Q, h) on the model's own grid ``pipe.quantiles``."""
     import torch
 
     out = []
     for i in range(0, len(contexts), batch_size):
         batch = [torch.tensor(c, dtype=torch.float32) for c in contexts[i : i + batch_size]]
-        _, mean = pipe.predict_quantiles(batch, prediction_length=h, quantile_levels=[0.5])
-        out.append(mean.cpu().numpy())
+        q, _ = pipe.predict_quantiles(
+            batch, prediction_length=h, quantile_levels=list(pipe.quantiles)
+        )
+        out.append(q.cpu().numpy().transpose(0, 2, 1))  # (b, h, Q) -> (b, Q, h)
     return np.concatenate(out, axis=0)
 
 
@@ -180,19 +231,21 @@ def chronos(
     h: int,
     model_id: str = "amazon/chronos-bolt-base",
     batch_size: int = 256,
+    point: str = "median",
     **_,
 ) -> BaseForecast:
     """Zero-shot Chronos(-Bolt). No fitted values: residuals come from `backtest_residuals`."""
     pipe = _chronos_pipeline(model_id)
-    return BaseForecast(_chronos_mean(pipe, list(Y), h, batch_size))
+    q = _chronos_quantiles(pipe, list(Y), h, batch_size)
+    return _with_point(q, pipe.quantiles, point)
 
 
-def _chronos2_mean(pipe, inputs: list[np.ndarray], h: int, batch_size: int) -> np.ndarray:
-    """Median forecasts, stacked to (n_series, h) whatever the number of variates per input."""
-    _, mean = pipe.predict_quantiles(
-        inputs, prediction_length=h, quantile_levels=[0.5], batch_size=batch_size
+def _chronos2_quantiles(pipe, inputs: list[np.ndarray], h: int, batch_size: int) -> list:
+    """Chronos-2 quantiles, one (n_variates, Q, h) array per input, grid ``pipe.quantiles``."""
+    q, _ = pipe.predict_quantiles(
+        inputs, prediction_length=h, quantile_levels=list(pipe.quantiles), batch_size=batch_size
     )
-    return np.concatenate([m.reshape(-1, h).cpu().numpy() for m in mean], axis=0)
+    return [x.reshape(-1, h, len(pipe.quantiles)).cpu().numpy().transpose(0, 2, 1) for x in q]
 
 
 def _device() -> str:
@@ -248,9 +301,11 @@ def timesfm(
     batch_size: int = 64,
     group_by: str | None = None,
     ids=None,
+    point: str = "median",
     **_,
 ) -> BaseForecast:
-    """Zero-shot TimesFM median forecasts (point forecast = q0.5 in both versions).
+    """Zero-shot TimesFM forecasts: quantiles q0.1 ... q0.9, point forecast from them
+    (``point="median"`` is q0.5, the library's own point forecast, in both versions).
 
     ``version="2.5"``: univariate only. ``version="3"``: ``univariate`` or ``in_context``; in
     context the whole panel Y (n, t), in the order of S, is one multivariate input, as for
@@ -262,10 +317,23 @@ def timesfm(
         if mode != "univariate":
             raise ValueError("TimesFM 2.5 is univariate only")
         model = _timesfm25(model_id or "google/timesfm-2.5-200m-pytorch", batch_size)
-        point, _ = model.forecast(horizon=h, inputs=[np.asarray(y, dtype=np.float32) for y in Y])
-        return BaseForecast(np.asarray(point, dtype=float)[:, :h])
+        _, qf = model.forecast(horizon=h, inputs=[np.asarray(y, dtype=np.float32) for y in Y])
+        # qf (n, h, 10): channel 0 is the mean head, channels 1..9 are q0.1 ... q0.9
+        q = np.asarray(qf, dtype=float)[:, :h, 1:].transpose(0, 2, 1)
+        return _with_point(q, np.arange(1, 10) / 10, point)
     if version == "3":
         model = _timesfm3(model_id or "google/timesfm-3.0-pytorch", batch_size)
+        levels = list(
+            getattr(getattr(model, "config", None), "quantiles", None) or np.arange(1, 10) / 10
+        )
+
+        def qarr(o, rows: int) -> np.ndarray:  # o.quantiles: (h, Q) or (rows, h, Q)
+            return (
+                np.asarray(o.quantiles, dtype=float)
+                .reshape(rows, -1, len(levels))[:, :h]
+                .transpose(0, 2, 1)
+            )
+
         if mode == "in_context":
 
             def predict(inputs):
@@ -275,15 +343,20 @@ def timesfm(
                 for size in sorted({len(x) for x in inputs}):
                     idx = [i for i, x in enumerate(inputs) if len(x) == size]
                     outs = model.predict_batch(
-                        [inputs[i].astype(np.float32) for i in idx], horizon=h
+                        [inputs[i].astype(np.float32) for i in idx],
+                        horizon=h,
+                        return_quantiles=True,
                     )
                     for i, o in zip(idx, outs):
-                        res[i] = np.asarray(o.forecast, dtype=float).reshape(-1, h)
+                        res[i] = qarr(o, size)
                 return res
 
-            return BaseForecast(_by_groups(predict, Y, series_groups(Y.shape[0], ids, group_by)))
-        outs = model.predict_batch([y.astype(np.float32) for y in Y], horizon=h)
-        return BaseForecast(np.stack([np.asarray(o.forecast, dtype=float)[:h] for o in outs]))
+            q = _by_groups(predict, Y, series_groups(Y.shape[0], ids, group_by))
+            return _with_point(q, levels, point)
+        outs = model.predict_batch(
+            [y.astype(np.float32) for y in Y], horizon=h, return_quantiles=True
+        )
+        return _with_point(np.concatenate([qarr(o, 1) for o in outs]), levels, point)
     raise ValueError(f"unknown TimesFM version: {version!r}")
 
 
@@ -295,9 +368,10 @@ def moirai2(
     h: int,
     model_id: str = "Salesforce/moirai-2.0-R-small",
     batch_size: int = 256,
+    point: str = "median",
     **_,
 ) -> BaseForecast:
-    """Zero-shot Moirai 2.0 median forecasts, series by series (Moirai 2.0 is univariate).
+    """Zero-shot Moirai 2.0 forecasts (quantiles, point forecast from them), series by series (Moirai 2.0 is univariate).
 
     The context length is set to the length of Y, so no padding is added. No fitted values:
     residuals come from `backtest_residuals`.
@@ -315,12 +389,11 @@ def moirai2(
         feat_dynamic_real_dim=0,
         past_feat_dynamic_real_dim=0,
     ).to(_device())
-    q = list(module.quantile_levels).index(0.5)
     out = []
     for i in range(0, Y.shape[0], batch_size):
         pred = model.predict([y.astype(np.float32) for y in Y[i : i + batch_size]])
-        out.append(pred[:, q, :h])  # (batch, quantiles, h)
-    return BaseForecast(np.concatenate(out, axis=0).astype(float))
+        out.append(np.asarray(pred)[:, :, :h])  # (batch, quantiles, h)
+    return _with_point(np.concatenate(out, axis=0), list(module.quantile_levels), point)
 
 
 def clip_outliers(Y: np.ndarray, k: float = 5.0, season: int = 12) -> np.ndarray:
@@ -354,9 +427,10 @@ def chronos2(
     clip_spikes: float | None = None,
     group_by: str | None = None,
     ids=None,
+    point: str = "median",
     **_,
 ) -> BaseForecast:
-    """Chronos-2 base forecasts.
+    """Chronos-2 base forecasts (quantiles on the model's grid, point forecast from them).
 
     In ``in_context`` mode each call gets one input of shape (n, t): the rows of Y in the order
     of S, so Chronos-2 forecasts the whole hierarchy jointly. The model never sees S itself, so
@@ -379,14 +453,10 @@ def chronos2(
         groups = series_groups(Y.shape[0], ids, group_by)
         bs = max(batch_size, max(len(g) for g in groups))
 
-        def predict(inputs):
-            _, mean = pipe.predict_quantiles(
-                inputs, prediction_length=h, quantile_levels=[0.5], batch_size=bs
-            )
-            return [m.reshape(-1, h).cpu().numpy() for m in mean]
-
-        return BaseForecast(_by_groups(predict, Y, groups))
-    return BaseForecast(_chronos2_mean(pipe, list(Y), h, batch_size))
+        q = _by_groups(lambda x: _chronos2_quantiles(pipe, x, h, bs), Y, groups)
+        return _with_point(q, pipe.quantiles, point)
+    q = np.concatenate(_chronos2_quantiles(pipe, list(Y), h, batch_size), axis=0)
+    return _with_point(q, pipe.quantiles, point)
 
 
 def with_clipped_context(fn, k: float = 5.0):
@@ -404,7 +474,7 @@ def with_clipped_context(fn, k: float = 5.0):
         if base.resid is not None:
             m = base.resid.shape[1]
             fit = Yc[:, -m:] - base.resid
-            base = BaseForecast(base.mean, Y[:, -m:] - fit)
+            base.resid = Y[:, -m:] - fit
         return base
 
     return wrapped
@@ -446,16 +516,41 @@ for _name in (
 ):
     FORECASTERS[f"{_name}_clip"] = with_clipped_context(FORECASTERS[_name])
 
+# Point forecast = mean of the quantile function instead of the median (see
+# point_from_quantiles), for every foundation model used on M5. Quantiles are kept as well.
+TSFM_MEAN = (
+    "chronos_bolt_base",
+    "chronos2_in_context_grouped",
+    "chronos2_univariate",
+    "timesfm25",
+    "timesfm3_univariate",
+    "timesfm3_in_context_grouped",
+    "moirai2_small",
+)
+
+
+def _mean_point(fn):
+    return lambda *a, **k: fn(*a, **{"point": "mean", **k})
+
+
+for _name in TSFM_MEAN:
+    FORECASTERS[f"{_name}_mean"] = _mean_point(FORECASTERS[_name])
+
 RESID_SOURCES = ("auto", "fitted", "backtest")
 
 
-def backtest_residuals(fn, Y: np.ndarray, n_resid: int, dates=None, **kwargs) -> np.ndarray:
+def backtest_residuals(
+    fn, Y: np.ndarray, n_resid: int, dates=None, keep_quantiles: bool = False, **kwargs
+):
     """Rolling one-step-ahead residuals over the last `n_resid` points of the panel Y (n, T).
 
     For each origin t in T-n_resid .. T-1 the model forecasts y_t from Y[:, :t] only, so no
     residual uses information from its own target or later. Returns (n, n_resid) with
     column j = y_{T-n_resid+j} - forecast. The model is called once per origin (all series
     in one batch); statistical models are refitted at every origin.
+
+    keep_quantiles=True returns (residuals, quantiles) where quantiles (n, Q, n_resid) are the
+    one-step quantiles (None if the model gives none).
     """
     n, T = Y.shape
     if not 0 < n_resid < T:
@@ -463,10 +558,17 @@ def backtest_residuals(fn, Y: np.ndarray, n_resid: int, dates=None, **kwargs) ->
             f"n_resid must be in [1, {T - 1}] for a panel of length {T}, got {n_resid}"
         )
     preds = np.empty((n, n_resid))
+    qs = []
     for j, t in enumerate(range(T - n_resid, T)):
         d = None if dates is None else dates[:t]
-        preds[:, j] = fn(Y[:, :t], 1, dates=d, fitted=False, **kwargs).mean[:, 0]
-    return Y[:, T - n_resid :] - preds
+        b = fn(Y[:, :t], 1, dates=d, fitted=False, **kwargs)
+        preds[:, j] = b.mean[:, 0]
+        if b.quantiles is not None:
+            qs.append(b.quantiles[:, :, 0])
+    resid = Y[:, T - n_resid :] - preds
+    if not keep_quantiles:
+        return resid
+    return resid, (np.stack(qs, axis=2) if len(qs) == n_resid else None)
 
 
 def base_forecast(
@@ -482,6 +584,8 @@ def base_forecast(
     if resid_source == "fitted" and base.resid is None:
         raise ValueError("this model has no fitted values; use resid_source='backtest' or 'auto'")
     if resid_source == "backtest" or base.resid is None:
-        base.resid = backtest_residuals(fn, Y, n_resid, dates=dates, **kwargs)
+        base.resid, base.resid_quantiles = backtest_residuals(
+            fn, Y, n_resid, dates=dates, keep_quantiles=True, **kwargs
+        )
         return base, "backtest"
     return base, "fitted"

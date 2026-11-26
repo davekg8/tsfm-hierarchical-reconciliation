@@ -37,8 +37,18 @@ import pandas as pd
 from scipy import stats
 
 from . import data
-from .experiment import load_dataset, metric_scales, origins, reconcile, td_chain, to_panel
-from .forecasters import BaseForecast
+from .experiment import (
+    cache_name,
+    level_weights,
+    load_base,
+    load_dataset,
+    metric_scales,
+    origins,
+    prepare_base,
+    reconcile,
+    td_chain,
+    to_panel,
+)
 
 
 def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", methods=None):
@@ -53,7 +63,6 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
     Y, _ = to_panel(Y_df, ids)
     h = cfg["horizon"]
     engine = cfg.get("reconciler", "dense")
-    rcfg = {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
     cache = Path(out_dir) / data.label(cfg) / "cache"
     methods = methods or cfg["reconciliation"]
@@ -64,11 +73,11 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
     for model in cfg["models"]:
         bases = []
         for c in cutoffs:
-            f = cache / f"{model}_h{h}_cut{c}_{rcfg['source']}{rcfg['n_resid']}.npz"
+            f = cache / cache_name(cfg, model, c)
             if not f.exists():
                 raise FileNotFoundError(f"{f} missing: run scripts/run_experiment.py first")
-            z = np.load(f)
-            bases.append(BaseForecast(z["mean"], z["resid"]))
+            base, used, _ = load_base(f)
+            bases.append(prepare_base(base, used, cfg))
         for method in methods:
             a = np.empty((len(cutoffs), len(ids), h))
             q = np.empty_like(a)
@@ -79,6 +88,21 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
                 q[k] = err**2 / s2[:, None]
             losses[(model, method)] = (a, q)
     return losses, ids, tags
+
+
+def load_weights(cfg: dict, data_dir: str = "data") -> np.ndarray | None:
+    """WRMSSE weights (O, n) of a config with ``wrmsse: true`` (see `experiment.level_weights`),
+    one row per origin in the order of `load_losses`; None otherwise."""
+    if not cfg.get("wrmsse"):
+        return None
+    from .m5 import dollar_sales
+
+    Y_df, S_df, tags = load_dataset(cfg, data_dir)
+    ids = list(S_df.index)
+    T = Y_df["ds"].nunique()
+    cutoffs = origins(T, cfg["horizon"], cfg.get("n_origins", 1), cfg.get("origin_step"))
+    dollars = dollar_sales(data_dir, **cfg.get("dataset_kwargs", {}))
+    return np.stack([level_weights(dollars, c, ids, tags) for c in cutoffs])
 
 
 def series_metric(a: np.ndarray, q: np.ndarray, metric: str) -> np.ndarray:
@@ -179,10 +203,49 @@ def holm(p: np.ndarray) -> np.ndarray:
     return out
 
 
+def _wrmsse_rows(a_key, b_key, ra, rb, weights, levels, n_levels, n_boot, seed) -> list[dict]:
+    """WRMSSE comparison rows: per level the dollar-weighted RMSSE, "Overall" the mean of the
+    levels (the M5 score). Units are weighted per-series contributions c = w * RMSSE (summed
+    within a level, divided by the number of levels for "Overall"), so the ratio of means is
+    the ratio of WRMSSE. Over time only the block test applies (one value per origin)."""
+    rows = []
+    ca_all = weights * np.nan_to_num(ra)
+    cb_all = weights * np.nan_to_num(rb)
+    for level, idx in levels.items():
+        div = n_levels if level == "Overall" else 1.0
+        ca, cb = ca_all[:, idx] / div, cb_all[:, idx] / div
+        row = {
+            "a": "/".join(a_key),
+            "b": "/".join(b_key),
+            "metric": "wrmsse",
+            "level": level,
+            "n_series": len(idx),
+            "metric_a": float(ca.sum(axis=1).mean()),
+            "metric_b": float(cb.sum(axis=1).mean()),
+        }
+        row["rel_diff"] = row["metric_a"] / row["metric_b"] - 1
+        row.update({"dm_stat": np.nan, "dm_p": np.nan})
+        row.update(dm_blocks_test((ca - cb).sum(axis=1), ca.shape[0]))
+        row.update(wilcoxon_test(ca.mean(axis=0), cb.mean(axis=0)))
+        row.update(bootstrap_ratio(ca, cb, n_boot, seed))
+        rows.append(row)
+    return rows
+
+
 def pairwise(
-    losses: dict, pairs, ids, tags, h: int, n_boot: int = 2000, seed: int = 0
+    losses: dict,
+    pairs,
+    ids,
+    tags,
+    h: int,
+    n_boot: int = 2000,
+    seed: int = 0,
+    weights: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """All pairwise tests, for each pair, metric and level (plus 'Overall')."""
+    """All pairwise tests, for each pair, metric and level (plus 'Overall').
+
+    With `weights` (O, n) from `load_weights`, the WRMSSE is compared too (metric "wrmsse").
+    """
     pos = {u: k for k, u in enumerate(ids)}
     levels = {
         **{lv: [pos[u] for u in m] for lv, m in tags.items()},
@@ -214,6 +277,9 @@ def pairwise(
                 )
                 row.update(bootstrap_ratio(ma[:, idx], mb[:, idx], n_boot, seed))
                 rows.append(row)
+        if weights is not None:
+            ra, rb = series_metric(aa, qa, "rmsse"), series_metric(ab, qb, "rmsse")
+            rows += _wrmsse_rows(a_key, b_key, ra, rb, weights, levels, len(tags), n_boot, seed)
     df = pd.DataFrame(rows)
     # Holm within each family: one test type x one metric, over all pairs and levels.
     for test in ("dm", "dmb", "wilcoxon", "boot"):
