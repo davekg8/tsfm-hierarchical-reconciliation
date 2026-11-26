@@ -79,7 +79,7 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
     )
     S_df = pd.DataFrame(S, index=IDS)
     tags = {"Total": ["Total"], "Mid": ["A", "B"], "Bottom": ["AA", "AB", "BA", "BB"]}
-    monkeypatch.setattr(experiment, "load", lambda name, d: (Y_df, S_df, tags))
+    monkeypatch.setattr(experiment, "load_dataset", lambda cfg, d: (Y_df, S_df, tags))
 
     calls = []
 
@@ -92,10 +92,10 @@ def test_run_rolling_origins_without_leakage(tmp_path, monkeypatch):
     captured = []
     real_reconcile = experiment.reconcile
 
-    def spy_reconcile(method, S_, base, y_train=None, chain=None):
+    def spy_reconcile(method, S_, base, y_train=None, chain=None, engine="dense"):
         # Top-down's historical proportions only see the training panel of the origin.
         assert y_train.shape[1] in (54, 48, 42)
-        y = real_reconcile(method, S_, base, y_train, chain)
+        y = real_reconcile(method, S_, base, y_train, chain, engine)
         captured.append((method, y))
         return y
 

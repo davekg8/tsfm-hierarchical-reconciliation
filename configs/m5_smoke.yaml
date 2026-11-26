@@ -1,0 +1,79 @@
+# Essai rapide de configs/m5_subset.yaml : 2 articles par rayon (14 articles, 350 séries, les 12
+# niveaux), 1 origine, 3 résidus par backtest. Sert à vérifier en quelques minutes que tous
+# les modèles tournent sur M5 (chiffres sans valeur statistique). Résultats dans
+# results/M5_ipd2_s42/ (cache séparé de celui de m5_subset.yaml).
+#   python scripts/run_experiment.py    --config configs/m5_smoke.yaml
+dataset: M5
+dataset_kwargs:
+  items_per_dept: 2
+  seed: 42
+horizon: 28
+season: 7
+metric_season: 1
+trim_leading_zeros: true
+wrmsse: true
+n_origins: 1
+origin_step: 28
+reconciler: lowrank
+models:
+  - seasonal_naive
+  - ets
+  - croston_sba
+  - chronos2_in_context_grouped
+  - chronos2_univariate
+  - timesfm3_in_context_grouped
+  - timesfm3_univariate
+  - moirai2_small
+  - chronos_bolt_base
+  - timesfm25
+model_kwargs:
+  chronos2_in_context_grouped:
+    group_by: '[A-Z]+_\d_\d{3}'   # m5.ITEM_REGEX : une entrée par article
+  timesfm3_in_context_grouped:
+    group_by: '[A-Z]+_\d_\d{3}'
+residuals:
+  source: auto
+  n_resid: 3
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+  - mint_shrink+clip0   # MinT puis ventes négatives mises à zéro
+# Chaîne pour td_fcst_prop (ordre des tags) : Total > État > Magasin > Magasin x Catégorie >
+# Magasin x Rayon > Magasin x Article.
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 200
+  pairs:
+    # Les TSFM face à ETS, sans puis avec MinT
+    - [chronos2_in_context_grouped/none, ets/none]
+    - [timesfm3_in_context_grouped/none, ets/none]
+    - [timesfm25/none, ets/none]
+    - [moirai2_small/none, ets/none]
+    - [chronos2_in_context_grouped/mint_shrink, ets/mint_shrink]
+    - [timesfm3_in_context_grouped/mint_shrink, ets/mint_shrink]
+    # Face à Croston (référence des séries intermittentes)
+    - [chronos2_in_context_grouped/none, croston_sba/none]
+    # L'in-context (par article) aide-t-il ?
+    - [chronos2_in_context_grouped/none, chronos2_univariate/none]
+    - [timesfm3_in_context_grouped/none, timesfm3_univariate/none]
+    # MinT apporte-t-il encore un gain ?
+    - [chronos2_in_context_grouped/mint_shrink, chronos2_in_context_grouped/none]
+    - [timesfm3_in_context_grouped/mint_shrink, timesfm3_in_context_grouped/none]
+    - [timesfm25/mint_shrink, timesfm25/none]
+    - [ets/mint_shrink, ets/none]
+    # Top-Down et Bottom-Up face à MinT
+    - [chronos2_in_context_grouped/td_fcst_prop, chronos2_in_context_grouped/mint_shrink]
+    - [chronos2_in_context_grouped/bu, chronos2_in_context_grouped/mint_shrink]
+  ranking:
+    models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped, chronos2_univariate,
+             timesfm3_in_context_grouped, moirai2_small, chronos_bolt_base, timesfm25]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

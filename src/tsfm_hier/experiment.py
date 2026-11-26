@@ -4,6 +4,20 @@ Evaluation uses one or more forecast origins (rolling-origin evaluation). For or
 training panel is Y[:, :cutoff_k] and the test window is the next `horizon` points, with
 cutoff_k = T - horizon - k * origin_step. Everything for an origin (base forecasts,
 residuals for WLS-var / MinT, MASE / RMSSE scales) is computed from its training panel only.
+
+Options of a config used for large or intermittent hierarchies (M5), all optional:
+
+- ``dataset_kwargs``: passed to the loader (M5: ``items_per_dept``, ``seed``, ``stores``);
+- ``metric_season``: lag of the naive forecast in the MASE / RMSSE scales (default: ``season``;
+  the M5 competition uses 1);
+- ``trim_leading_zeros``: scales computed from each series' first non-zero value (M5);
+- ``wrmsse``: also report the WRMSSE of the M5 competition (column ``wrmsse``): per level, the
+  RMSSE weighted by each series' dollar sales over the last 28 days of the training panel;
+  "Overall" is the mean over the levels (the competition score);
+- ``reconciler``: ``dense`` (default, n x n matrices) or ``lowrank`` (OLS / WLS / MinT without
+  any n x n matrix, see `reconciliation.LOWRANK_METHODS`);
+- methods may end in ``+clip0``: the reconciled forecast with negative values set to zero
+  (no longer exactly coherent, but valid for sales).
 """
 
 from __future__ import annotations
@@ -14,11 +28,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import data
 from .coherence import relative_incoherence
-from .data import load
 from .forecasters import FORECASTERS, BaseForecast, base_forecast
-from .metrics import mase, rmsse
-from .reconciliation import METHODS, TD_METHODS, nested_levels
+from .metrics import scales
+from .reconciliation import LOWRANK_METHODS, METHODS, TD_METHODS, nested_levels
 
 NEEDS_RESID = {"wls_var", "mint_shrink"}
 NEEDS_HISTORY = {"td_avg_prop", "td_prop_avg"}
@@ -36,15 +50,48 @@ def td_chain(S: np.ndarray, ids, tags, levels=None) -> list[np.ndarray]:
     return nested_levels(S, [np.array([pos[u] for u in tags[k]]) for k in names])
 
 
+def load_dataset(cfg: dict, data_dir: str = "data"):
+    """(Y_df, S_df, tags) of a config's dataset, with its ``dataset_kwargs``."""
+    return data.load(cfg["dataset"], data_dir, **cfg.get("dataset_kwargs", {}))
+
+
+def metric_scales(y_train: np.ndarray, cfg: dict) -> tuple[np.ndarray, np.ndarray]:
+    """MASE and RMSSE scales of a training panel, with the options of a config."""
+    return scales(
+        y_train,
+        cfg.get("metric_season", cfg["season"]),
+        cfg.get("trim_leading_zeros", False),
+    )
+
+
+def level_weights(dollars: np.ndarray, cutoff: int, ids, tags, window: int = 28) -> np.ndarray:
+    """WRMSSE weights (n,): dollar sales over the last `window` days of the training panel,
+    normalised to sum to one within each level."""
+    w = dollars[:, cutoff - window : cutoff].sum(axis=1)
+    pos = {u: i for i, u in enumerate(ids)}
+    out = np.zeros(len(ids))
+    for members in tags.values():
+        idx = np.array([pos[u] for u in members])
+        tot = w[idx].sum()
+        out[idx] = w[idx] / tot if tot > 0 else 1.0 / len(idx)
+    return out
+
+
 def reconcile(
     method: str,
     S: np.ndarray,
     base: BaseForecast,
     y_train: np.ndarray | None = None,
     chain: list[np.ndarray] | None = None,
+    engine: str = "dense",
 ) -> np.ndarray:
     """Reconciled forecasts. Top-down needs the training panel (historical proportions) or
-    the chain of nested levels (forecast proportions)."""
+    the chain of nested levels (forecast proportions). ``engine="lowrank"`` computes OLS /
+    WLS / MinT without n x n matrices. A ``+clip0`` suffix sets negative values to zero."""
+    if method.endswith("+clip0"):
+        return np.clip(reconcile(method[: -len("+clip0")], S, base, y_train, chain, engine), 0, None)
+    if engine not in ("dense", "lowrank"):
+        raise ValueError(f"unknown reconciler {engine!r}")
     if method == "none":
         return base.mean
     if method in TD_METHODS:
@@ -52,25 +99,49 @@ def reconcile(
         if extra is None:
             raise ValueError(f"{method} needs {'y_train' if method in NEEDS_HISTORY else 'chain'}")
         return TD_METHODS[method](S, base.mean, extra)
-    fn = METHODS[method]
+    fn = (LOWRANK_METHODS if engine == "lowrank" else METHODS)[method]
     return fn(S, base.mean, base.resid) if method in NEEDS_RESID else fn(S, base.mean)
 
 
 def evaluate(
-    y_pred: np.ndarray, y_test: np.ndarray, y_train: np.ndarray, season: int, ids, tags
+    y_pred: np.ndarray,
+    y_test: np.ndarray,
+    y_train: np.ndarray,
+    season: int,
+    ids,
+    tags,
+    trim_leading_zeros: bool = False,
+    weights: np.ndarray | None = None,
 ) -> pd.DataFrame:
+    """MASE and RMSSE per level (mean over its series) and over all series ("Overall").
+
+    `season` is the lag of the naive forecast in the scales. With `weights` (see
+    `level_weights`) a ``wrmsse`` column is added: per level the weighted RMSSE, and for
+    "Overall" the mean of the levels' values (the M5 competition's WRMSSE).
+    """
+    s1, s2 = scales(y_train, season, trim_leading_zeros)
+    err = y_test - y_pred
     per_series = pd.DataFrame(
         {
-            "unique_id": ids,
-            "mase": [mase(y_test[i], y_pred[i], y_train[i], season) for i in range(len(ids))],
-            "rmsse": [rmsse(y_test[i], y_pred[i], y_train[i], season) for i in range(len(ids))],
-        }
-    ).set_index("unique_id")
+            "mase": np.mean(np.abs(err), axis=1) / s1,
+            "rmsse": np.sqrt(np.mean(err**2, axis=1) / s2),
+        },
+        index=pd.Index(ids, name="unique_id"),
+    )
+    if weights is not None:
+        per_series["w"] = weights
     rows = []
     for level, members in tags.items():
         sub = per_series.loc[list(members)]
-        rows.append({"level": level, **sub.mean(skipna=True).to_dict()})
-    rows.append({"level": "Overall", **per_series.mean(skipna=True).to_dict()})
+        row = {"level": level, "mase": sub["mase"].mean(), "rmsse": sub["rmsse"].mean()}
+        if weights is not None:
+            row["wrmsse"] = float((sub["w"] * sub["rmsse"].fillna(0.0)).sum())
+        rows.append(row)
+    overall = {"level": "Overall", "mase": per_series["mase"].mean(),
+               "rmsse": per_series["rmsse"].mean()}
+    if weights is not None:
+        overall["wrmsse"] = float(np.mean([r["wrmsse"] for r in rows]))
+    rows.append(overall)
     return pd.DataFrame(rows)
 
 
@@ -84,17 +155,26 @@ def origins(T: int, h: int, n_origins: int = 1, step: int | None = None) -> list
 
 
 def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataFrame:
-    Y_df, S_df, tags = load(cfg["dataset"], data_dir)
+    Y_df, S_df, tags = load_dataset(cfg, data_dir)
     ids = list(S_df.index)
     S = S_df.to_numpy(dtype=float)
     Y, dates = to_panel(Y_df, ids)
     h, season = cfg["horizon"], cfg["season"]
+    metric_season = cfg.get("metric_season", season)
+    trim = cfg.get("trim_leading_zeros", False)
+    engine = cfg.get("reconciler", "dense")
     freq = pd.infer_freq(dates)
     rcfg = {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
     chain = td_chain(S, ids, tags, cfg.get("td_levels"))
+    dollars = None
+    if cfg.get("wrmsse"):
+        from .m5 import dollar_sales
 
-    out = Path(out_dir) / cfg["dataset"]
+        dollars = dollar_sales(data_dir, **cfg.get("dataset_kwargs", {}))
+    weights = {c: level_weights(dollars, c, ids, tags) for c in cutoffs} if cfg.get("wrmsse") else {}
+
+    out = Path(out_dir) / data.label(cfg)
     (out / "cache").mkdir(parents=True, exist_ok=True)
 
     results, coherence_rows, resid_rows = [], [], []
@@ -151,8 +231,10 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
                 )
 
             for method in cfg["reconciliation"]:
-                y_pred = reconcile(method, S, base, y_train, chain)
-                res = evaluate(y_pred, y_test, y_train, season, ids, tags)
+                y_pred = reconcile(method, S, base, y_train, chain, engine)
+                res = evaluate(
+                    y_pred, y_test, y_train, metric_season, ids, tags, trim, weights.get(cutoff)
+                )
                 res.insert(0, "origin", k)
                 res.insert(0, "method", method)
                 res.insert(0, "model", model)

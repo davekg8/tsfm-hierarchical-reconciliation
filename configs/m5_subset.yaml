@@ -1,0 +1,106 @@
+# M5 (ventes unitaires Walmart, quotidiennes) : les TSFM et la réconciliation sur une hiérarchie
+# groupée à 12 niveaux, sur un sous-échantillon qui tient sur Colab.
+#
+# Sous-échantillon (tsfm_hier/m5.py) : 20 articles tirés au hasard (graine 42) dans chacun des
+# 7 rayons, dans les 10 magasins. Les 12 niveaux de la compétition sont conservés :
+# Total 1, État 3, Magasin 10, Catégorie 3, Rayon 7, État x Catégorie 9, État x Rayon 21,
+# Magasin x Catégorie 30, Magasin x Rayon 70, Article 140, État x Article 420,
+# Magasin x Article 1 400 (bas), soit 2 114 séries. ~70 % des ventes du bas valent zéro.
+# Les niveaux hauts sont les sommes des articles tirés (pas les totaux du M5 complet).
+#
+# Protocole :
+#   - horizon 28 jours ; 3 origines espacées de 28 jours : tests d_1942-1969 (le test officiel
+#     du M5), d_1914-1941 et d_1886-1913 ;
+#   - métriques comme la compétition : RMSSE et MASE avec l'échelle du naïf à un pas
+#     (metric_season: 1) calculée depuis la première vente de chaque série
+#     (trim_leading_zeros), et WRMSSE (poids = chiffre d'affaires des 28 derniers jours
+#     d'apprentissage, 1/12 par niveau) ;
+#   - résidus : ajustés pour ETS et le naïf saisonnier, 28 prévisions à un pas par backtest
+#     pour les autres (TSFM, Croston) ;
+#   - réconciliation sans matrice n x n (reconciler: lowrank) : résultats identiques à la
+#     version dense, mais tenable pour de grandes hiérarchies ; les séries intermittentes
+#     de résidus nuls sont gérées (plancher de variance) ;
+#   - pas de nettoyage des pics (clip_outliers est fait pour des séries mensuelles : sur des
+#     ventes intermittentes il effacerait les ventes) ;
+#   - in-context par article : Chronos-2 et TimesFM 3 reçoivent une entrée multivariée par
+#     article (ses 14 séries : article, 3 États, 10 magasins) et une pour les 154 séries des
+#     niveaux hauts ; une seule entrée de 2 114 séries ne tiendrait pas en mémoire GPU.
+#
+# Sur Colab T4 : de l'ordre de 2 à 3 h (TimesFM 2.5, le plus lent, est en dernier). Le cache
+# sur Drive permet de reprendre après une coupure. En local :
+#   python scripts/run_experiment.py    --config configs/m5_subset.yaml
+#   python scripts/significance_tests.py --config configs/m5_subset.yaml
+dataset: M5
+dataset_kwargs:
+  items_per_dept: 20
+  seed: 42
+horizon: 28
+season: 7
+metric_season: 1
+trim_leading_zeros: true
+wrmsse: true
+n_origins: 3
+origin_step: 28
+reconciler: lowrank
+models:
+  - seasonal_naive
+  - ets
+  - croston_sba
+  - chronos2_in_context_grouped
+  - chronos2_univariate
+  - timesfm3_in_context_grouped
+  - timesfm3_univariate
+  - moirai2_small
+  - chronos_bolt_base
+  - timesfm25
+model_kwargs:
+  chronos2_in_context_grouped:
+    group_by: '[A-Z]+_\d_\d{3}'   # m5.ITEM_REGEX : une entrée par article
+  timesfm3_in_context_grouped:
+    group_by: '[A-Z]+_\d_\d{3}'
+residuals:
+  source: auto
+  n_resid: 28
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+  - mint_shrink+clip0   # MinT puis ventes négatives mises à zéro
+# Chaîne pour td_fcst_prop (ordre des tags) : Total > État > Magasin > Magasin x Catégorie >
+# Magasin x Rayon > Magasin x Article.
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 1000
+  pairs:
+    # Les TSFM face à ETS, sans puis avec MinT
+    - [chronos2_in_context_grouped/none, ets/none]
+    - [timesfm3_in_context_grouped/none, ets/none]
+    - [timesfm25/none, ets/none]
+    - [moirai2_small/none, ets/none]
+    - [chronos2_in_context_grouped/mint_shrink, ets/mint_shrink]
+    - [timesfm3_in_context_grouped/mint_shrink, ets/mint_shrink]
+    # Face à Croston (référence des séries intermittentes)
+    - [chronos2_in_context_grouped/none, croston_sba/none]
+    # L'in-context (par article) aide-t-il ?
+    - [chronos2_in_context_grouped/none, chronos2_univariate/none]
+    - [timesfm3_in_context_grouped/none, timesfm3_univariate/none]
+    # MinT apporte-t-il encore un gain ?
+    - [chronos2_in_context_grouped/mint_shrink, chronos2_in_context_grouped/none]
+    - [timesfm3_in_context_grouped/mint_shrink, timesfm3_in_context_grouped/none]
+    - [timesfm25/mint_shrink, timesfm25/none]
+    - [ets/mint_shrink, ets/none]
+    # Top-Down et Bottom-Up face à MinT
+    - [chronos2_in_context_grouped/td_fcst_prop, chronos2_in_context_grouped/mint_shrink]
+    - [chronos2_in_context_grouped/bu, chronos2_in_context_grouped/mint_shrink]
+  ranking:
+    models: [seasonal_naive, ets, croston_sba, chronos2_in_context_grouped, chronos2_univariate,
+             timesfm3_in_context_grouped, moirai2_small, chronos_bolt_base, timesfm25]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

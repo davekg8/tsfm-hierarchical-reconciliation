@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 
@@ -19,4 +21,6 @@ def relative_incoherence(S: np.ndarray, y_hat: np.ndarray) -> np.ndarray:
     gap = np.abs(incoherence(S, y_hat))
     scale = np.abs(y_hat)
     scale[scale == 0] = np.nan
-    return np.nanmean(gap / scale, axis=1)
+    with warnings.catch_warnings():  # all-zero forecasts (intermittent series): NaN
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmean(gap / scale, axis=1)
