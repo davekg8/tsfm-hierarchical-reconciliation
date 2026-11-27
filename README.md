@@ -78,6 +78,13 @@ python scripts/run_experiment.py --config configs/tourism_significance.yaml
 python scripts/significance_tests.py --config configs/tourism_significance.yaml
 ```
 
+Tests qui respectent la dépendance entre séries (bootstrap par sous-arbres et croisé, MCB sur le niveau du bas et sur les périodes de test), à partir du cache (bloc `dependence:` de la config, voir `src/tsfm_hier/dependence.py`) :
+
+```powershell
+python scripts/dependence_tests.py --config configs/tourism_tsfm_zoo.yaml
+python scripts/dependence_tests.py --config configs/m5_mean_tail.yaml
+```
+
 ### M5 (Walmart)
 
 `configs/m5_subset.yaml` évalue les mêmes modèles et méthodes sur M5, en données quotidiennes (horizon 28 jours, 3 origines dont le test officiel d_1942-1969). Pour tenir sur Colab, `tsfm_hier/m5.py` tire 20 articles par rayon dans les 10 magasins : les 12 niveaux de la compétition sont conservés (2 114 séries, dont 1 400 en bas, ~70 % de ventes nulles). Points propres à M5 :

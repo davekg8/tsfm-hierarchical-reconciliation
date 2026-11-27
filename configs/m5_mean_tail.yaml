@@ -81,7 +81,6 @@ significance:
     - [chronos2_in_context_grouped_mean/none, chronos2_univariate_mean/none]
     - [timesfm3_in_context_grouped_mean/none, timesfm3_univariate_mean/none]
     # MinT et Bottom-Up apportent-ils encore un gain ?
-    - [chronos2_in_context_grouped_mean/mint_shrink, chronos2_in_context_grouped_mean/none]
     - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
     - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
     - [ets/mint_shrink, ets/none]
@@ -92,3 +91,30 @@ significance:
              timesfm3_in_context_grouped_mean, timesfm25_mean, moirai2_small_mean,
              chronos2_univariate_mean, timesfm3_univariate_mean, chronos_bolt_base_mean]
     methods: [none, bu, td_fcst_prop, mint_shrink]
+
+# Tests qui respectent la dépendance entre séries (scripts/dependence_tests.py,
+# tsfm_hier/dependence.py) : bootstrap par sous-arbre (magasins) et croisé (magasins x rayons),
+# MCB sur le niveau du bas seul et sur les origines.
+dependence:
+  alpha: 0.05
+  n_boot: 5000
+  metrics: [wrmsse, mase, rmsse]
+  levels: [Store/Item]
+  pairs:
+    - [chronos2_in_context_grouped_mean/none, ets/none]
+    - [timesfm3_in_context_grouped_mean/none, ets/none]
+    - [timesfm25_mean/none, ets/none]
+    - [moirai2_small_mean/none, ets/none]
+    - [ets/mint_shrink, ets/none]
+    - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
+    - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
+    - [moirai2_small_mean/mint_shrink, moirai2_small_mean/none]
+    - [ets/wls_struct, ets/none]
+    - [chronos2_in_context_grouped_mean/wls_struct, chronos2_in_context_grouped_mean/none]
+    - [timesfm3_in_context_grouped_mean/wls_struct, timesfm3_in_context_grouped_mean/none]
+    - [timesfm25_mean/wls_struct, timesfm25_mean/none]
+    - [moirai2_small_mean/wls_struct, moirai2_small_mean/none]
+  mcb:
+    models: [ets, chronos2_in_context_grouped_mean, timesfm3_in_context_grouped_mean,
+             timesfm25_mean, moirai2_small_mean]
+    methods: [none, wls_struct]
