@@ -28,6 +28,13 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Tests qui respectent la dépendance entre séries (section 1 terdecies, 27/11).** En tirant
+  des sous-arbres entiers (États, magasins), puis sous-arbres et motifs (rayons) croisés, au
+  lieu de séries une à une : **Chronos-2 > ETS en MASE sur Tourism tient** (p = 0,008 en
+  croisé), TimesFM 3 in-context aussi. **L'impact de MinT sur Tourism** (RMSSE −1 à −2 %,
+  MASE +3 % pour les TSFM) tient par sous-arbres mais plus en croisé après Holm. **Sur M5,
+  « TSFM > ETS en WRMSSE » ne tient plus** en croisé (seulement par magasins pour 3 modèles sur
+  4), et aucune réconciliation n'a d'effet établi.
 - **Tourism refait en moyenne (section 1 duodecies, 27/11, run préparé).** Les campagnes
   principales de Tourism ont pris la médiane des TSFM, M5 leur moyenne : une somme de médianes
   sous-estime le total (12-17 % sur Tourism, 31 % sur M5), ce qui fausse Bottom-Up,
@@ -1243,6 +1250,151 @@ d'ETS pour les 7 modèles, et la somme du bas rejoint-elle le Total ? (2) le co�
 et le coût en MASE de MinT pour les TSFM disparaissent-ils ? (3) l'avance des TSFM sur ETS en
 MASE tient-elle, et devient-elle visible en RMSSE ? (4) le profil 2005-2013 / 2014-2016
 change-t-il ? Les sections 1 sexies à 1 nonies resteront dans le rapport, marquées « médiane ».
+
+## 1 terdecies. Les conclusions tiennent-elles si l'on respecte la dépendance entre séries ?
+
+**Question.** Les tests des sections 1 quinquies à 1 undecies traitent les séries comme des
+unités indépendantes : Wilcoxon sur les séries, bootstrap qui tire les séries une à une,
+Friedman / Nemenyi / MCB avec une série par unité. Dans une hiérarchie, c'est faux : un agrégat
+est la somme de ses enfants, et les séries d'un même État (d'un même magasin) ou d'un même motif
+(d'un même rayon) partagent leurs chocs. Compter 555 ou 2 114 séries corrélées comme autant
+d'observations indépendantes surestime l'information et donne des p-valeurs trop petites.
+Quelles conclusions survivent quand on rééchantillonne des groupes entiers de séries ?
+
+**Ce qui n'a pas besoin d'être corrigé.** Le Diebold-Mariano par blocs (dans le temps) moyenne
+la différence de perte sur toutes les séries d'un niveau à chaque date : la dépendance entre
+séries est à l'intérieur de chaque point, il reste valide tel quel. Ses verdicts (Chronos-2 bat
+ETS en MASE dans le temps sur Tourism, p = 0,003 ; rien n'est établi dans le temps sur M5) ne
+changent pas.
+
+**Méthode.** `src/tsfm_hier/dependence.py`, `scripts/dependence_tests.py` (bloc `dependence:`
+de `configs/tourism_tsfm_zoo.yaml` et `configs/m5_mean_tail.yaml`), calcul CPU dans le cloud
+depuis le cache des prévisions, sans relancer de modèle. Chaque série reçoit deux étiquettes :
+
+| | Sous-arbre géographique | Motif / rayon |
+|---|---|---|
+| Tourism | l'État (A à G), « Total » pour les 5 séries nationales | le motif (Hol, Vis, Bus, Oth), « All » pour les séries purement géographiques |
+| M5 | le magasin (10), « CA* », « TX* », « WI* » pour les séries au niveau de l'État, « Total » | le rayon (7), « FOODS* » etc. pour les séries au niveau de la catégorie, « All » |
+
+Trois bootstraps de l'écart relatif (ratio des métriques moyennes, ou des WRMSSE), 5 000
+tirages, les périodes de test étant toujours rééchantillonnées en blocs entiers :
+
+- **séries une à une** (`iid`) : le test existant, pour référence ;
+- **sous-arbres en bloc** (`subtree`) : un État (un magasin) est tiré avec toutes ses séries,
+  8 grappes sur Tourism, 14 sur M5 ;
+- **sous-arbres et motifs en bloc** (`crossed`) : États et motifs (magasins et rayons) tirés
+  indépendamment, une série entrant avec le produit des deux multiplicités (bootstrap « à deux
+  facteurs croisés » d'Owen, 2007). Il autorise des chocs communs le long des deux dimensions
+  de la hiérarchie groupée. C'est le plus prudent : avec 5 motifs seulement, il est plutôt
+  conservateur.
+
+p-valeurs ajustées par Holm dans chaque famille (une métrique x un schéma : 26 comparaisons
+sur Tourism, 28 sur M5). On regarde l'ensemble des séries (« tout ») et le niveau du bas seul,
+dont les séries ne sont pas des sommes les unes des autres. En plus : Friedman / Nemenyi / MCB
+avec comme unités (a) les seules séries du bas, (b) les périodes de test.
+
+Les prévisions sont relues depuis le cache Drive (reproduction des métriques du rapport à
+10⁻¹³ près). Sur M5, les fichiers d'ETS et de Chronos-2 dépassent la limite du connecteur Drive
+(entrée 23 du fichier des échecs) : ETS a été recalculé à l'identique sur CPU, Chronos-2
+in-context en prévision ponctuelle seule (écart de MASE au run GPU < 3·10⁻⁷), donc sans
+résidus : MinT n'est pas testé pour lui. Comme dans la section 1 undecies, la config M5 applique
+la queue exponentielle à tous les TSFM, TimesFM 3 compris (effet < 0,2 % sur son WRMSSE).
+Données : [`data/dependence/`](data/dependence/), figures :
+[`figures/dependence/`](figures/dependence/).
+
+### Tourism (12 origines, 2005-2016)
+
+p-valeurs ajustées par Holm ; « bas » = Région x Motif, 304 séries.
+
+| Comparaison | Métrique | Écart | Une à une | Sous-arbres | Croisé | Croisé, bas |
+|---|---|---:|---:|---:|---:|---:|
+| Chronos-2 in-context contre ETS | MASE | −5,4 % | < 0,001 | < 0,001 | **0,008** | < 0,001 |
+| TimesFM 3 in-context contre ETS | MASE | −4,9 % | < 0,001 | < 0,001 | **0,022** | < 0,001 |
+| TimesFM 2.5 contre ETS | MASE | −3,5 % | < 0,001 | 0,008 | 0,16 | < 0,001 |
+| Moirai 2 contre ETS | MASE | −3,5 % | < 0,001 | 0,020 | 0,23 | < 0,001 |
+| Chronos-2 in-context contre ETS | RMSSE | −1,0 % | 1 | 1 | 1 | 1 |
+| Chronos-2 + MinT contre ETS + MinT | RMSSE | −1,4 %* | 0,008 | < 0,001 | 0,34 | 0,13 |
+| Impact de MinT, ETS | RMSSE | −1,1 % | < 0,001 | < 0,001 | 0,38 | 1 |
+| Impact de MinT, Chronos-2 in-context | RMSSE | −1,5 % | 0,014 | 0,029 | 0,38 | 0,38 |
+| Impact de MinT, TimesFM 2.5 / Moirai 2 | RMSSE | −1,9 / −2,0 % | 0,008 / < 0,001 | 0,009 / 0,017 | 0,13 / 0,07 | 0,13 / 0,13 |
+| Impact de MinT, ETS | MASE | +0,4 % | 0,28 | 0,28 | 0,84 | 0,73 |
+| Impact de MinT, Chronos-2 in-context | MASE | +3,5 % | < 0,001 | < 0,001 | 0,12 | < 0,001 |
+| Impact de MinT, TimesFM 3 in-context | MASE | +3,3 % | < 0,001 | < 0,001 | 0,23 | 0,008 |
+| Impact de MinT, TimesFM 2.5 / Moirai 2 | MASE | +2,8 / +2,9 % | < 0,001 / 0,002 | 0,024 / 0,030 | 0,73 / 0,73 | 0,18 / 0,09 |
+
+\* écart de RMSSE entre les deux modèles après MinT (0,689 contre 0,699, section 1 sexies) :
+significatif entre séries tant qu'on ne tire pas les motifs en bloc, et pas établi dans le temps
+(section 1 sexies).
+
+Les p-valeurs brutes du bootstrap croisé pour l'impact de MinT sur le RMSSE sont de 0,02 (ETS,
+Chronos-2) et de 0,003 à 0,006 (TimesFM 2.5, Moirai 2) : l'intervalle à 95 % exclut zéro pour
+chaque modèle (figure `tourism/04`), c'est l'ajustement de Holm sur 26 tests qui fait passer
+au-dessus de 0,05.
+
+MCB : sur les 304 séries du bas, Chronos-2 et TimesFM 3 in-context sans réconciliation sont
+seuls « aussi bons que le meilleur » en MASE ; Chronos-2 et TimesFM 3 in-context + MinT seuls
+en RMSSE. Avec les 12 années comme unités, les quatre TSFM sans réconciliation sont à égalité en
+MASE, et six configurations sur dix (dont ETS + MinT) en RMSSE : la distance critique est de
+3,9 rangs.
+
+![MASE contre ETS](figures/dependence/tourism/01_ecart_ets_mase.png)
+![Impact de MinT sur le RMSSE](figures/dependence/tourism/04_impact_mint_rmsse.png)
+
+### M5 (6 fenêtres de 28 jours)
+
+p-valeurs ajustées par Holm ; « bas » = Magasin x Article, 1 400 séries.
+
+| Comparaison | Métrique | Écart | Une à une | Sous-arbres | Croisé | Croisé, bas |
+|---|---|---:|---:|---:|---:|---:|
+| Chronos-2 in-context contre ETS | WRMSSE | −5,0 % | 0,058 | 0,030 | 0,88 | 1 |
+| TimesFM 3 in-context contre ETS | WRMSSE | −6,9 % | 0,046 | 0,030 | 0,60 | 0,050 |
+| TimesFM 2.5 contre ETS | WRMSSE | −8,1 % | < 0,001 | < 0,001 | 0,17 | 0,13 |
+| Moirai 2 contre ETS | WRMSSE | −6,1 % | 0,10 | 0,11 | 0,88 | 0,17 |
+| TimesFM 2.5 contre ETS | MASE | −6,4 % | < 0,001 | < 0,001 | **< 0,001** | < 0,001 |
+| Chronos-2 in-context contre ETS | RMSSE | −2,3 % | < 0,001 | < 0,001 | **< 0,001** | 0,010 |
+| Impact de WLS-struct, 5 modèles | WRMSSE | −0,7 à −2,2 % | ≥ 0,19 | ≥ 0,40 | 1 | 1 |
+| Impact de MinT, ETS | WRMSSE | +0,3 % | 1 | 1 | 1 | 0,73 |
+| Impact de MinT, TimesFM 2.5 | WRMSSE | +2,0 % | 0,65 | 0,46 | 1 | 0,19 |
+| Impact de MinT, Moirai 2 | WRMSSE | +10,0 % | 0,88 | 0,91 | 1 | 0,010 |
+
+Le WRMSSE donne l'essentiel du poids à quelques séries hautes (Total, États, catégories,
+magasins) : avec 6 fenêtres et 14 grappes géographiques, ses intervalles sont larges dès qu'on
+tire des grappes. Les métriques non pondérées (MASE, RMSSE), qui donnent le même poids aux
+2 114 séries, restent significatives en croisé pour TimesFM 2.5 et Chronos-2.
+
+MCB : avec les 6 fenêtres comme unités et le WRMSSE, tous les TSFM (avec ou sans WLS-struct)
+sont « aussi bons que le meilleur », ETS et ETS + WLS-struct non (distance critique 5,5 rangs).
+Sur les 1 400 séries du bas, TimesFM 2.5 est seul meilleur en MASE ; en RMSSE, Chronos-2
+in-context et TimesFM 2.5 (avec ou sans WLS-struct) forment le groupe de tête.
+
+![WRMSSE contre ETS](figures/dependence/m5/01_ecart_ets_wrmsse.png)
+![Impact de WLS-struct sur le WRMSSE](figures/dependence/m5/03_impact_wls-struct_wrmsse.png)
+
+### Lecture
+
+1. **Chronos-2 > ETS en MASE (Tourism) tient** quel que soit le schéma, y compris en tirant
+   États et motifs en bloc (p = 0,008), et elle tenait déjà dans le temps. C'est le résultat le
+   plus solide du projet ; TimesFM 3 in-context l'accompagne (p = 0,022). L'avance de TimesFM
+   2.5 et Moirai 2 (−3,5 %) ne tient plus sur l'ensemble des séries en croisé, seulement au
+   niveau du bas.
+2. **L'impact de MinT sur Tourism est fragile vis-à-vis de la dépendance.** Le gain en RMSSE
+   (−1 à −2 %) et le coût en MASE des TSFM (+3 %) restent significatifs quand on tire les États
+   en bloc, mais plus, après Holm, quand on tire aussi les motifs. Les intervalles croisés
+   excluent zéro pour le RMSSE de chaque modèle, mais il ne faut plus présenter ces effets
+   comme établis sans réserve. Le coût en MASE pour Chronos-2 et TimesFM 3 in-context reste
+   établi au niveau du bas.
+3. **« Les TSFM battent ETS en WRMSSE » (M5) ne tient pas** dès qu'on respecte la structure :
+   en tirant les magasins en bloc, seuls TimesFM 2.5 (p < 0,001), Chronos-2 et TimesFM 3
+   in-context (p = 0,03) restent significatifs, et plus aucun en croisé. Ce n'était pas établi
+   dans le temps non plus. En MASE et RMSSE non pondérés, l'avance de TimesFM 2.5 et de Chronos-2
+   sur ETS tient en croisé.
+4. **Sur M5, aucune méthode de réconciliation n'a d'effet établi** : ni WLS-struct (−0,7 à
+   −2,2 % de WRMSSE, aucun test significatif), ni MinT. La recommandation « WLS-struct » de la
+   section 1 undecies doit être présentée comme une tendance, pas comme un gain démontré.
+5. **Pour le preprint** : rapporter les tests dans le temps (DM par blocs) et le bootstrap par
+   sous-arbres comme tests principaux, le bootstrap croisé comme borne prudente, et abandonner
+   les tests où les séries sont des unités indépendantes (Wilcoxon sur toutes les séries,
+   Nemenyi sur toutes les séries).
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
