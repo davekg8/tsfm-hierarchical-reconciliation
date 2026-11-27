@@ -118,7 +118,9 @@ def main() -> None:
             f"somme du bas / Total = {base.mean[len(ids) - S.shape[1]:].sum() / base.mean[tot].sum():.3f}",
         ]
         cases = [(base, "")]
-        if base.quantiles is not None:
+        # point_override already applied mean_tail: repointing again would shift the
+        # residuals a second time (the "+ mean_tail" rows of the first m5_mean_tail run).
+        if base.quantiles is not None and not cfg.get("point_override"):
             cases.append((repoint(base, "mean_tail"), " + mean_tail"))
         for b, suffix in cases:
             for name, spec in variants(b):
