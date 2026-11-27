@@ -27,6 +27,14 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **M5 en moyenne, 6 fenêtres (section 1 decies, 27/11).** La moyenne des quantiles règle le
+  piège de la médiane pour Chronos-2 et TimesFM 3 (Bottom-Up redevient normal, incohérence
+  5,5-6,5 %), mais pas pour TimesFM 2.5, Moirai 2 et Chronos-Bolt, dont la grille s'arrête à
+  q0,9 (somme du bas 12-16 % sous le Total). Une fois le biais retiré, **MinT n'apporte presque
+  rien sur M5** (−1 à +1 % de WRMSSE, ETS compris) et déraille sur 2 fenêtres sur 60 ;
+  WLS-struct gagne 0,3 à 1,9 %. Les modèles de fondation battent ETS de 4 à 8 % en WRMSSE
+  (entre séries ; pas établi dans le temps avec 6 fenêtres). ETS reste le moins incohérent ;
+  la stabilité dans le temps des TSFM vue sur Tourism ne se retrouve pas.
 - **Taille des groupes de Chronos-2 in-context (section 1 nonies, 26/11).** Découper les 555
   séries en sous-arbres (zones, États, motifs) ou en groupes aléatoires de 32 à 128 séries ne
   change presque rien : tous à moins de 1 % de MASE et de RMSSE. La hiérarchie entière en une
@@ -825,6 +833,233 @@ DAOth, voir section 1 ter). Écart de MASE, sans nettoyage contre avec
 - Le regroupement par État fait un peu mieux (+12,3 %) : le pic, sur deux séries de l'État D,
   n'atteint alors que les 85 séries de cet État. Un groupe aléatoire de 32 séries, qui peut
   contenir l'une de ces séries sans rapport avec les autres, fait moins bien (+14,8 %).
+
+## 1 decies. M5 en moyenne : réconciliation, incohérence et tests (6 fenêtres)
+
+**Question.** Le premier run M5 (`m5_subset.yaml`, 3 fenêtres) prenait la médiane des modèles
+de fondation. Sur des ventes à ~70 % de zéros, la médiane du bas vaut presque toujours 0 :
+Bottom-Up s'effondrait et une partie du « gain » de MinT corrigeait ce biais
+([`m5_median_pitfall.md`](../m5_median_pitfall.md)). Ce run reprend M5 avec la **moyenne de la
+grille de quantiles** comme prévision ponctuelle et pose les questions de la section 1 octies :
+la correction suffit-elle, et que vaut la réconciliation pour chaque modèle ?
+
+**Protocole.** Config [`m5_mean.yaml`](../../../configs/m5_mean.yaml), GPU L4, le 26-27/11.
+Sous-échantillon M5 de 2 114 séries sur 12 niveaux (1 400 séries magasin × article au bas),
+horizon 28 jours, **6 fenêtres de test** de 28 jours (premiers jours : 04/01, 01/02, 29/02,
+28/03, 25/04 et 23/05/2016). 7 modèles de fondation en moyenne (Chronos-2 et TimesFM 3,
+in-context par article et série par série ; TimesFM 2.5 ; Moirai 2 small ; Chronos-Bolt
+base), plus le naïf saisonnier, ETS et Croston SBA. MinT à rang faible avec 28 résidus pour
+tous les modèles (backtest à un pas pour les TSFM, 28 derniers résidus ajustés pour ETS) ;
+λ de shrinkage entre 0,84 et 0,95 pour ETS et les TSFM (`residuals.csv`). Métriques de la compétition : RMSSE, MASE
+et WRMSSE (moyenne des 12 niveaux pondérés en dollars). CSV dans
+[`data/m5_mean/`](data/m5_mean/), figures dans [`figures/m5_mean/`](figures/m5_mean/)
+([`scripts/plot_m5_mean.py`](../../../scripts/plot_m5_mean.py)). Gain de réconciliation :
+[`scripts/reconciliation_gain.py`](../../../scripts/reconciliation_gain.py) relancé tel quel
+(`data/m5_mean/recon_gain/`).
+
+### 1. La moyenne règle le piège pour Chronos-2 et TimesFM 3, pas pour les trois autres
+
+Mêmes 3 fenêtres que le run médiane (28/03, 25/04, 23/05) :
+
+| Modèle | Grille de quantiles | Impact de BU sur le RMSSE du Total, médiane | idem, moyenne | Incohérence des 9 niveaux agrégés, médiane | idem, moyenne |
+|---|---|---:|---:|---:|---:|
+| ETS | (moyenne) | +5,1 % | +5,1 % | 3,3 % | 3,3 % |
+| Croston SBA | (moyenne) | −6,5 % | −6,5 % | 6,1 % | 6,1 % |
+| Chronos-2 in-context | 0,01 … 0,99 (21) | +168 % | **−1,1 %** | 37 % | **5,5 %** |
+| Chronos-2 | 0,01 … 0,99 (21) | +165 % | **+3,6 %** | 36 % | **6,1 %** |
+| TimesFM 3 in-context | 0,1 … 0,9 | +141 % | **+2,8 %** | 32 % | **6,1 %** |
+| TimesFM 3 | 0,1 … 0,9 | +133 % | **+4,8 %** | 32 % | **6,5 %** |
+| TimesFM 2.5 | 0,1 … 0,9 | +194 % | +40 % | 36 % | 13,7 % |
+| Moirai 2 | 0,1 … 0,9 | +200 % | +40 % | 40 % | 14,2 % |
+| Chronos-Bolt | 0,1 … 0,9 | +208 % | +44 % | 41 % | 15,3 % |
+
+Figures : [`01_impact_bu_total_mediane_moyenne.png`](figures/m5_mean/01_impact_bu_total_mediane_moyenne.png),
+[`02_incoherence_total_mediane_moyenne.png`](figures/m5_mean/02_incoherence_total_mediane_moyenne.png).
+
+Pour Chronos-2 et TimesFM 3, Bottom-Up redevient un choix normal : son coût sur le Total
+(−1 à +5 %) est celui d'ETS (+5 %). L'incohérence tombe de 32-37 % à 5,5-6,5 %.
+
+Pour **TimesFM 2.5, Moirai 2 et Chronos-Bolt**, il reste un biais : la somme du bas reste
+12 à 16 % sous la prévision du Total, et Bottom-Up coûte encore +40 % sur le Total. La cause
+la plus probable est la **grille de quantiles tronquée à 0,1-0,9** : notre moyenne
+(`point_from_quantiles`) intègre la fonction quantile en la supposant plate au-delà de q0,9.
+Sur une loi très asymétrique à droite (ventes rares mais parfois fortes), la queue au-delà de
+q0,9 porte une part importante de la moyenne, qui est donc sous-estimée. Vérification sur
+CPU, fenêtre du 23/05, 2 114 séries
+([`data/m5_mean/grid_check.csv`](data/m5_mean/grid_check.csv)) :
+
+| Modèle (série par série) | Prévision ponctuelle | Prévision du Total (unités/jour) | Somme du bas | Somme du bas / Total | Somme du bas / ventes |
+|---|---|---:|---:|---:|---:|
+| Chronos-Bolt | médiane | 1 962 | 1 249 | 64 % | 64 % |
+| Chronos-Bolt | moyenne, grille 0,1-0,9 | 1 962 | 1 686 | **86 %** | 87 % |
+| Chronos-2 | médiane | 2 052 | 1 367 | 67 % | 70 % |
+| Chronos-2 | moyenne, grille 0,01-0,99 | 2 061 | 1 923 | **93 %** | 99 % |
+| Chronos-2 | moyenne, grille **tronquée** à 0,1-0,9 | 2 057 | 1 768 | **86 %** | 91 % |
+
+Ventes réelles : 1 944 unités/jour. Tronquer la grille de Chronos-2 à 0,1-0,9 fait perdre
+7 points à la somme du bas (93 % → 86 %), exactement le niveau de Chronos-Bolt : la grille
+explique l'essentiel du biais restant. Script :
+[`scripts/check_quantile_grid.py`](../../../scripts/check_quantile_grid.py) (CPU, ~8 min).
+
+TimesFM 3 a la même grille que TimesFM 2.5 mais n'a presque pas de biais : ses quantiles
+semblent moins étalés vers la droite. Nous ne l'avons pas vérifié (pas de TimesFM sur le
+conteneur).
+
+**Conséquence.** Les résultats de TimesFM 2.5, Moirai 2 et Chronos-Bolt sur M5 restent
+faussés en partie, dans le même sens que la médiane mais plus faiblement. Leur meilleur MASE
+(ci-dessous) vient en partie de là : une prévision tirée vers le bas se rapproche de la
+médiane, optimale en erreur absolue. Correction possible sans relancer les modèles, car les
+quantiles sont en cache : extrapoler la queue au-delà de q0,9 (par exemple une queue
+exponentielle ajustée sur q0,8-q0,9), ou prendre la sortie « moyenne » native de TimesFM.
+
+### 2. Précision des prévisions de base
+
+Moyenne des 6 fenêtres, toutes séries, sans réconciliation :
+
+| Modèle | WRMSSE | RMSSE | MASE | WRMSSE contre ETS | Fenêtres où il bat ETS (WRMSSE) |
+|---|---:|---:|---:|---:|---:|
+| ETS | 0,870 | 0,777 | 1,045 | | |
+| Croston SBA | 1,077 | 0,805 | 1,082 | +23,8 % | 0 / 6 |
+| Chronos-2 in-context | 0,826 | 0,758 | 1,017 | −5,0 % | 6 / 6 |
+| TimesFM 3 in-context | 0,809 | 0,753 | 0,990 | −7,0 % | 6 / 6 |
+| TimesFM 2.5 | **0,800** | 0,758 | 0,951 | −8,1 % | 6 / 6 |
+| Moirai 2 | 0,817 | 0,755 | 0,959 | −6,1 % | 5 / 6 |
+| Chronos-2 | 0,823 | 0,759 | 1,014 | −5,4 % | 5 / 6 |
+| TimesFM 3 | 0,810 | 0,758 | 1,010 | −6,9 % | 6 / 6 |
+| Chronos-Bolt | 0,837 | 0,770 | 0,955 | −3,8 % | 6 / 6 |
+| Naïf saisonnier | 1,059 | 1,011 | 1,208 | +21,7 % | 0 / 6 |
+
+Figure : [`03_wrmsse_base.png`](figures/m5_mean/03_wrmsse_base.png).
+
+- Les 7 modèles de fondation battent ETS de 4 à 8 % en WRMSSE et de 1 à 3 % en RMSSE. En
+  RMSSE, tous sauf Chronos-Bolt battent ETS dans chacune des 6 fenêtres.
+- L'avance en MASE n'est plus celle du run médiane (−19 % au bas) : elle tombe à −3 % pour
+  Chronos-2 et −5 % pour TimesFM 3 in-context. Les −8 à −9 % de TimesFM 2.5, Moirai 2 et
+  Chronos-Bolt sont gonflés par leur biais vers le bas (point 1).
+- **In-context contre série par série** : aucune différence pour Chronos-2 (WRMSSE +0,4 %,
+  RMSSE −0,1 %). Pour TimesFM 3, l'in-context gagne 1,9 % de MASE (significatif dans le temps,
+  DM par blocs Holm p = 0,03) mais rien en RMSSE ni en WRMSSE.
+
+### 3. Impact de la réconciliation, modèle par modèle
+
+Chaque modèle comparé à lui-même (définitions de la section 1 octies : G = erreur moyenne après
+la méthode / erreur moyenne de base − 1 ; négatif = la méthode aide). Toutes séries, 6 fenêtres :
+
+| Modèle | BU, WRMSSE | WLS-struct, WRMSSE | MinT, WRMSSE | MinT, RMSSE | MinT, MASE |
+|---|---:|---:|---:|---:|---:|
+| ETS | −0,7 % | −0,7 % | +0,3 % | +0,4 % | +0,3 % |
+| Croston SBA | −2,4 % | −0,5 % | −0,4 % | −0,6 % | −0,7 % |
+| Chronos-2 in-context | +1,9 % | −1,0 % | −0,3 % | +0,2 % | +0,5 % |
+| TimesFM 3 in-context | +3,0 % | −0,8 % | −0,9 % | +1,0 % | +2,5 % |
+| Chronos-2 | +2,5 % | −1,3 % | −0,4 % | +0,3 % | +1,0 % |
+| TimesFM 3 | +5,0 % | −1,3 % | +4,4 % (a) | +6,6 % (a) | +8,6 % (a) |
+| TimesFM 2.5 | +21,4 % (b) | −0,3 % | +2,2 % | +1,3 % | +8,5 % |
+| Moirai 2 | +17,9 % (b) | −1,9 % | +10,0 % (a) | +12,7 % (a) | +19,2 % (a) |
+| Chronos-Bolt | +27,7 % (b) | −0,5 % | +0,0 % | +1,3 % | +9,6 % |
+
+(a) une fenêtre où MinT déraille (point 4). (b) biais de la grille tronquée (point 1).
+
+Figures : [`04_impact_mint_wrmsse.png`](figures/m5_mean/04_impact_mint_wrmsse.png),
+[`05_impact_mint_rmsse.png`](figures/m5_mean/05_impact_mint_rmsse.png),
+[`06_impact_mint_mase.png`](figures/m5_mean/06_impact_mint_mase.png),
+[`07_impact_wls_struct_wrmsse.png`](figures/m5_mean/07_impact_wls_struct_wrmsse.png).
+
+- **Sur M5, MinT n'apporte presque rien, ni à ETS ni aux modèles de fondation.** Pour les
+  modèles sans biais ni panne (ETS, Chronos-2, TimesFM 3 in-context), l'impact de MinT reste
+  entre −1 et +1 % en WRMSSE et en RMSSE. C'est très différent de TourismLarge, où MinT donnait
+  −1 à −2 % de RMSSE à tous les modèles.
+- **Le coût de MinT en MASE** se retrouve, mais plus faible que sur Tourism pour Chronos-2
+  (+0,5 à +1,0 %, contre +3 %) ; il est de +2,5 % pour TimesFM 3 in-context et de +8 à +10 %
+  pour les trois modèles biaisés, où MinT remonte le bas.
+- **WLS-struct est la seule méthode qui aide tout le monde** en WRMSSE, de −0,3 à −1,9 %, ETS
+  compris (−0,7 %). Les gains par fenêtre changent de signe (figure 07) : l'effet est petit.
+- **Bottom-Up** ne coûte plus que +2 à +5 % en WRMSSE à Chronos-2 et TimesFM 3 (+66 à +82 %
+  avec la médiane), contre −0,7 % à ETS.
+- Les tests sur le gain lui-même (`recon_gain/gain_tests_origins.csv`) ne trouvent aucune
+  différence de gain significative entre un modèle de fondation et ETS après Holm : avec 6
+  fenêtres, ces tests n'ont que très peu de puissance.
+
+### 4. MinT déraille sur 2 cellules sur 60
+
+Pour Moirai 2 (fenêtre du 04/01) et TimesFM 3 série par série (fenêtre du 01/02), MinT
+augmente l'erreur de 40 à 50 % à **tous** les niveaux (RMSSE global 0,708 → 1,083 pour
+Moirai 2), alors que WLS-var, qui utilise les mêmes résidus sans les covariances, reste au
+niveau des prévisions de base (0,707). Le problème vient donc de la partie hors diagonale de
+la covariance (rang faible, λ = 0,89-0,94). Cause probable : quelques résidus de backtest
+extrêmes qui créent une direction de covariance dominante ; écrêter à zéro (`mint_shrink+clip0`)
+ne corrige qu'une partie (1,083 → 0,976). Ces deux cellules suffisent à faire passer la
+moyenne de Moirai 2 de « neutre » à +10 % en WRMSSE. Non vérifié : il faut relire les résidus
+en cache sur Colab.
+
+### 5. Incohérence des prévisions de base
+
+Écart relatif entre chaque nœud agrégé et la somme des prévisions du bas qui le composent,
+moyenne des 9 niveaux au-dessus de l'article (les niveaux Article et État × Article sont
+exclus : avec des prévisions proches de 0, l'écart relatif y explose jusqu'à 200 %).
+
+| Modèle | Moyenne | Min. – max. sur les 6 fenêtres | Écart-type (points) |
+|---|---:|---:|---:|
+| ETS | **3,7 %** | 3,2 – 4,8 % | 0,6 |
+| Croston SBA | 6,4 % | 3,8 – 11,1 % | 3,0 |
+| Chronos-2 in-context | 6,0 % | 4,5 – 7,0 % | 0,9 |
+| Chronos-2 | 6,4 % | 5,4 – 8,1 % | 1,0 |
+| TimesFM 3 in-context | 6,3 % | 5,6 – 6,8 % | **0,4** |
+| TimesFM 3 | 6,6 % | 5,7 – 7,4 % | 0,7 |
+| TimesFM 2.5 | 13,6 % | 12,0 – 15,1 % | 1,1 |
+| Moirai 2 | 13,6 % | 11,4 – 15,7 % | 1,7 |
+| Chronos-Bolt | 15,6 % | 14,6 – 16,1 % | 0,5 |
+
+Figure : [`08_incoherence_par_fenetre.png`](figures/m5_mean/08_incoherence_par_fenetre.png).
+
+Le constat TourismLarge est **confirmé pour la moitié seulement** :
+
+- **ETS reste le moins incohérent**, dans chaque fenêtre et à chacun des 9 niveaux (Total :
+  1,7 % contre 4,1 % pour Chronos-2 in-context, le meilleur TSFM).
+- **« Les TSFM sont plus stables dans le temps qu'ETS » ne se retrouve pas sur M5.** Sur
+  Tourism, ETS avait une année aberrante (2005, 25 %). Sur M5, ETS est déjà stable (écart-type
+  de 0,6 point) ; seuls TimesFM 3 in-context (0,4) et Chronos-Bolt (0,5) le sont un peu plus,
+  les autres le sont moins. Croston est le seul modèle instable (3,8 à 11,1 %).
+- L'in-context n'améliore presque pas la cohérence : Chronos-2 6,0 % contre 6,4 % en série par
+  série, TimesFM 3 6,3 % contre 6,6 %.
+
+### 6. Tests appariés (WRMSSE compris)
+
+`significance.log` et [`data/m5_mean/significance/`](data/m5_mean/significance/) : DM par blocs
+(dépendance dans le temps, 6 fenêtres), Wilcoxon et bootstrap entre séries, Holm sur les
+~620 tests. Niveau global :
+
+| Comparaison | WRMSSE | RMSSE | MASE |
+|---|---|---|---|
+| TSFM in-context / TimesFM 2.5 / Moirai 2 contre ETS | −5 à −8 % ; entre séries oui, dans le temps non | −2 à −3 % ; entre séries oui, dans le temps non | −3 à −9 % ; **dans le temps oui** (p Holm 0,01 à 0,04 ; 0,08 pour TimesFM 3 in-context) |
+| Les mêmes avec MinT, contre ETS + MinT | −5,6 à −8,1 % ; entre séries oui | −2 à −3 % ; entre séries oui | −1 à −3 % ; dans le temps non |
+| MinT contre sans réconciliation (même modèle) | −1 à +2 % ; dans le temps non | 0 à +1 % ; dans le temps non | 0 à +9 % ; dans le temps non |
+| Chronos-2 in-context contre Chronos-2 | ≈ 0 | ≈ 0 | ≈ 0 |
+
+Friedman rejette l'égalité des 40 couples modèle × méthode à tous les niveaux testés
+(p < 10⁻³⁰). Lecture : les modèles de fondation battent ETS de façon nette **entre séries**,
+mais avec 6 fenêtres de 28 jours aucun écart en erreur quadratique n'est établi **dans le
+temps**. Les tests entre séries ignorent la dépendance entre séries d'une même hiérarchie
+(relecture du 26/11) : ils surestiment la significativité.
+
+### Lecture
+
+1. **La moyenne était la bonne correction**, à condition que la grille de quantiles couvre la
+   queue. Avec 21 quantiles (Chronos-2), le biais disparaît ; avec 9 quantiles (0,1-0,9), il
+   reste 12-16 % de sous-prévision du bas pour trois modèles sur quatre. Sur des données
+   intermittentes, il faut vérifier la somme du bas contre le Total avant toute réconciliation.
+2. **Sans le biais de la médiane, la réconciliation n'apporte presque rien sur M5**, ni à ETS
+   ni aux modèles de fondation : MinT est neutre en WRMSSE, WLS-struct gagne moins de 2 %. Le
+   « gain » de MinT du run médiane était une correction de biais. La question « la
+   réconciliation apporte-t-elle encore un gain ? » a donc une réponse qui dépend des données :
+   petit gain sur Tourism (−1 à −2 % de RMSSE), pas de gain sur M5.
+3. **Les modèles de fondation restent plus précis qu'ETS** en WRMSSE (−4 à −8 %), et ce choix
+   de modèle pèse bien plus que le choix de la méthode de réconciliation.
+4. **MinT à rang faible peut dérailler** sur une fenêtre (2 cas sur 60) : à surveiller avant de
+   le recommander en production, WLS-struct est plus sûr ici.
+
+À faire : corriger la moyenne des modèles à grille 0,1-0,9 (extrapolation de la queue, depuis
+le cache) et recalculer les tableaux ; diagnostiquer les deux pannes de MinT sur les résidus en
+cache ; tests en tenant compte de la dépendance entre séries (bootstrap par sous-arbre).
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 

@@ -6,14 +6,14 @@ entrée suit le même plan : **ce qui s'est passé**, **la cause**, **ce que ça
 
 Les chiffres viennent du rapport TourismLarge (`docs/results/tourism_large/README.md`), de
 l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des configs. État au
-26/11/2026.
+27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport).
 
 ## Sommaire
 
 | # | Entrée | Type | Statut |
 |---|---|---|---|
 | 1 | Médiane contre moyenne sur TourismLarge | Piège de méthode | Compris, corrigé pour M5, Tourism encore en médiane |
-| 2 | Médiane contre moyenne sur M5 | Piège de méthode | Run médiane à refaire en moyenne (`m5_mean.yaml`) |
+| 2 | Médiane contre moyenne sur M5 | Piège de méthode | Refait en moyenne (`m5_mean.yaml`, 27/11), voir 16 |
 | 3 | Pic de décembre 2013 | Piège de données | Corrigé (nettoyage pour tous les modèles) |
 | 4 | Nettoyage appliqué à un seul camp | Comparaison inéquitable | Corrigé (PR #10) |
 | 5 | Quatre origines puis trois origines sur M5 | Puissance statistique | Corrigé (12 origines, 6 sur M5) |
@@ -27,6 +27,10 @@ l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des conf
 | 13 | Sessions Colab et PC qui coupent | Infrastructure | Contourné (cache, bundle git) |
 | 14 | Incompatibilités de versions | Infrastructure | Corrigé (PR #7, #14) |
 | 15 | Petits pièges de code et d'outillage | Code | Corrigés |
+| 16 | Moyenne sous-estimée par une grille 0,1-0,9 (M5) | Piège de méthode | Mesuré ; correction depuis le cache à faire |
+| 17 | MinT à rang faible déraille sur 2 fenêtres (M5) | Résultat négatif | Constaté, cause non vérifiée |
+| 18 | MinT n'apporte rien sur M5 une fois le biais corrigé | Résultat négatif | À écrire tel quel |
+| 19 | Prévisions M5 trop lourdes pour le connecteur Drive | Infrastructure | Contourné (CSV seulement) |
 
 ---
 
@@ -66,7 +70,9 @@ de +22 à +25 % de MASE) ne fait que corriger ce biais.
 
 **Ce que ça a coûté.** Un run complet de 4,6 h GPU dont les conclusions sur Bottom-Up,
 l'incohérence et MinT ne sont pas utilisables. Il faut relancer les 7 modèles de fondation en
-moyenne sur 6 origines (`configs/m5_mean.yaml`, ~9 h T4, PR #20).
+moyenne sur 6 origines (`configs/m5_mean.yaml`, ~9 h T4, PR #20). Fait le 26-27/11 sur L4 :
+la moyenne corrige le piège pour Chronos-2 et TimesFM 3, pas pour les modèles à grille 0,1-0,9
+(entrée 16).
 
 **La leçon.** Le piège était connu depuis Tourism et a quand même été reproduit sur M5, parce
 que l'option `point: mean` n'avait pas été généralisée. Un constat de méthode doit devenir un
@@ -287,12 +293,88 @@ mélange plusieurs bibliothèques de modèles.
 **La leçon.** Tester chaque regroupement et chaque clé de cache sur un cas où l'on connaît la
 réponse, et enregistrer tous les paramètres estimés pendant un run.
 
+## 16. Moyenne sous-estimée par une grille de quantiles 0,1-0,9 (M5)
+
+**Ce qui s'est passé.** Le run M5 en moyenne (`configs/m5_mean.yaml`, 6 fenêtres, GPU L4,
+26-27/11) devait corriger le piège de la médiane (entrée 2). Il le corrige pour Chronos-2 et
+TimesFM 3 : Bottom-Up ne coûte plus que −1 à +5 % sur le RMSSE du Total (+133 à +168 % avec la
+médiane), comme pour ETS (+5 %). Pour TimesFM 2.5, Moirai 2 et Chronos-Bolt, Bottom-Up coûte
+encore +40 à +44 % et la somme du bas reste 12 à 16 % sous le Total.
+
+**La cause.** Ces trois modèles ne donnent que les quantiles 0,1 à 0,9. Notre moyenne intègre
+la fonction quantile en la supposant plate au-delà de q0,9 : sur une loi de ventes très
+asymétrique à droite, la queue manquante porte une part importante de la moyenne. Mesuré sur
+Chronos-Bolt (fenêtre du 23/05, CPU) : somme du bas = 64 % du Total avec la médiane, 86 % avec
+cette moyenne. Chronos-2, avec 21 quantiles de 0,01 à 0,99, atteint 93 % ; tronquer sa grille
+à 0,1-0,9 le ramène à 86 %, comme Chronos-Bolt (rapport, section 1 decies). TimesFM 3 a la
+même grille que TimesFM 2.5 mais presque pas de biais : non expliqué.
+
+**Ce que ça a coûté.** Les lignes TimesFM 2.5, Moirai 2 et Chronos-Bolt du run M5 restent
+faussées dans le même sens que la médiane (Bottom-Up, incohérence de 14-16 %, MinT +8 à +19 % de
+MASE), et leur avance en MASE sur ETS (−8 à −9 %) est en partie un artefact. Pas besoin de
+relancer : les quantiles sont en cache.
+
+**La leçon.** « Prendre la moyenne » ne suffit pas : il faut une grille qui couvre la queue, ou
+extrapoler la queue. Avant toute réconciliation sur données intermittentes, vérifier la somme
+du bas contre le Total pour chaque modèle, et noter la grille de quantiles de chaque modèle.
+
+## 17. MinT à rang faible déraille sur 2 fenêtres (M5)
+
+**Ce qui s'est passé.** Pour Moirai 2 (fenêtre du 04/01) et TimesFM 3 série par série (fenêtre
+du 01/02), MinT augmente l'erreur de 40 à 50 % à tous les niveaux (RMSSE global de Moirai 2 :
+0,708 → 1,083). WLS-var, avec les mêmes résidus mais sans covariances, ne bouge pas (0,707).
+
+**La cause.** Non vérifiée. Le défaut vient de la partie hors diagonale (rang faible, 28 résidus
+pour 1 400 séries du bas, λ = 0,89-0,94). Hypothèse : quelques résidus de backtest extrêmes
+créent une direction de covariance dominante. Écrêter à zéro ne corrige qu'en partie (0,976).
+
+**Ce que ça a coûté.** Deux cellules sur 60 suffisent à faire passer l'impact moyen de MinT
+de « neutre » à +10 % (Moirai 2) et +4 % (TimesFM 3) en WRMSSE.
+
+**La leçon.** Regarder les gains par fenêtre et pas seulement la moyenne ; garder WLS-var comme
+témoin de MinT ; avec beaucoup de séries et peu de résidus, préférer une méthode sans covariance
+estimée (WLS-struct) tant que la stabilité de MinT n'est pas établie.
+
+## 18. MinT n'apporte rien sur M5 une fois le biais corrigé
+
+**Ce qui s'est passé.** Sur M5 en moyenne, l'impact de MinT reste entre −1 et +1 % en WRMSSE et
+en RMSSE pour ETS, Chronos-2 et TimesFM 3 in-context, sans aucun test significatif dans le
+temps. WLS-struct est la meilleure méthode, avec −0,3 à −1,9 % seulement. Sur TourismLarge, MinT
+donnait −1 à −2 % de RMSSE à tous les modèles.
+
+**La cause.** Avec la médiane, le « gain » de MinT sur M5 était une correction du biais de la
+somme du bas. Une fois ce biais retiré, il ne reste presque rien à corriger : les prévisions de
+base sont déjà peu incohérentes (4 à 7 %) et 28 résidus estiment mal les covariances de 1 400
+séries.
+
+**Ce que ça a coûté.** Rien en calcul ; c'est un résultat négatif.
+
+**La leçon.** L'apport de la réconciliation dépend des données. À écrire tel quel dans le
+mémoire : petit gain sur Tourism, aucun sur M5 ; le choix du modèle de base (−4 à −8 % de WRMSSE
+contre ETS) pèse bien plus que la méthode de réconciliation.
+
+## 19. Prévisions M5 trop lourdes pour le connecteur Drive
+
+**Ce qui s'est passé.** `base_forecasts.zip` du run M5 en moyenne fait 447 Mo. Le connecteur
+Google Drive refuse les fichiers de plus de 10 Mo.
+
+**La cause.** Limite du connecteur.
+
+**Ce que ça a coûté.** L'analyse cloud s'est faite sur les CSV agrégés (précision par niveau,
+incohérence, tests) ; le contrôle de la grille de quantiles a été refait sur CPU pour une seule
+fenêtre ; le diagnostic de MinT (entrée 17) attend une session Colab.
+
+**La leçon.** Écrire en fin de run un petit fichier de contrôle par modèle et par fenêtre
+(somme du bas / Total, grille de quantiles, plus grand résidu), lisible sans télécharger les
+prévisions.
+
 ---
 
 ## Ce qui reste ouvert
 
-- Relancer M5 en moyenne (`configs/m5_mean.yaml`) et refaire l'analyse de MinT et de
-  l'incohérence.
+- Corriger la moyenne de TimesFM 2.5, Moirai 2 et Chronos-Bolt sur M5 (queue au-delà de q0,9,
+  depuis les quantiles en cache) et refaire leurs lignes des tableaux (entrée 16).
+- Diagnostiquer les deux pannes de MinT à rang faible sur les résidus en cache (entrée 17).
 - Refaire les campagnes TourismLarge principales en moyenne, pour des verdicts H1 et H2 qui ne
   dépendent pas de la médiane.
 - Tester H4 maintenant que les quantiles sont gardés.
