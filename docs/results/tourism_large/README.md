@@ -35,6 +35,12 @@ identique, au chiffre près, à la campagne in-context (même cache).
   WLS-struct gagne 0,3 à 1,9 %. Les modèles de fondation battent ETS de 4 à 8 % en WRMSSE
   (entre séries ; pas établi dans le temps avec 6 fenêtres). ETS reste le moins incohérent ;
   la stabilité dans le temps des TSFM vue sur Tourism ne se retrouve pas.
+- **M5, moyenne corrigée de la queue et pannes de MinT (section 1 undecies, 27/11).** Prolonger
+  la grille 0,1-0,9 par une queue exponentielle, depuis le cache, ramène Bottom-Up sur le Total
+  de +40-44 % à +5-19 % (3 fenêtres) pour TimesFM 2.5, Moirai 2 et Chronos-Bolt (mais nuit à TimesFM 3, déjà
+  juste). Leur avance en MASE sur ETS passe de −8/−9 % à −3,5/−6 % ; le reste des conclusions
+  tient. Les pannes de MinT ne viennent ni d'un résidu aberrant ni d'une direction dominante :
+  c'est la covariance de rang faible estimée sur 28 résidus, imprévisible (λ = 1 la supprime).
 - **Taille des groupes de Chronos-2 in-context (section 1 nonies, 26/11).** Découper les 555
   séries en sous-arbres (zones, États, motifs) ou en groupes aléatoires de 32 à 128 séries ne
   change presque rien : tous à moins de 1 % de MASE et de RMSSE. La hiérarchie entière en une
@@ -1057,9 +1063,108 @@ temps**. Les tests entre séries ignorent la dépendance entre séries d'une mê
 4. **MinT à rang faible peut dérailler** sur une fenêtre (2 cas sur 60) : à surveiller avant de
    le recommander en production, WLS-struct est plus sûr ici.
 
-À faire : corriger la moyenne des modèles à grille 0,1-0,9 (extrapolation de la queue, depuis
-le cache) et recalculer les tableaux ; diagnostiquer les deux pannes de MinT sur les résidus en
-cache ; tests en tenant compte de la dépendance entre séries (bootstrap par sous-arbre).
+La correction de la queue et le diagnostic de MinT sont dans la section 1 undecies. Reste à
+faire : tests en tenant compte de la dépendance entre séries (bootstrap par sous-arbre).
+
+## 1 undecies. M5 : moyenne corrigée de la queue et diagnostic de MinT (6 fenêtres)
+
+**Question.** La section 1 decies laisse deux problèmes : la moyenne de TimesFM 2.5, Moirai 2
+et Chronos-Bolt reste biaisée (grille de quantiles 0,1-0,9) et MinT déraille sur 2 fenêtres.
+Peut-on corriger la moyenne sans relancer les modèles, et d'où vient la panne de MinT ?
+
+**Méthode.** `configs/m5_mean_tail.yaml` reprend `m5_mean` et recalcule la prévision ponctuelle
+depuis les quantiles en cache (`point_override: {from: mean, to: mean_tail}`, aucun modèle
+relancé, Colab CPU le 27/11). `mean_tail` prolonge la fonction quantile au-delà de la grille par
+des queues exponentielles calées sur les deux derniers quantiles (bornées à 0 à gauche) ; les
+résidus de backtest sont décalés de la même correction. `scripts/diagnose_mint.py` relit les
+résidus des 2 cellules en panne et de 2 témoins (Chronos-2 in-context, ETS). Données :
+[`data/m5_mean_tail/`](data/m5_mean_tail/). ETS, Croston et le naïf saisonnier sont identiques
+au run `m5_mean` (contrôle fait).
+
+### 1. La correction de la queue : efficace pour 3 modèles, nuisible pour TimesFM 3
+
+Bottom-Up = impact de BU sur le RMSSE du Total, sur les 3 fenêtres de la section 1 decies
+(28/03, 25/04, 23/05) puis sur les 6 ; incohérence = moyenne des 9 niveaux au-dessus de
+l'article, 6 fenêtres.
+
+| Modèle | BU, 3 fen., moyenne | BU, 3 fen., + queue | BU, 6 fen., moyenne | BU, 6 fen., + queue | Incohérence, moyenne | Incohérence, + queue |
+|---|---:|---:|---:|---:|---:|---:|
+| TimesFM 2.5 | +40 % | **+10 %** | +62 % | **+22 %** | 13,6 % | **8,1 %** |
+| Moirai 2 | +40 % | **+5 %** | +47 % | **+3 %** | 13,6 % | **7,4 %** |
+| Chronos-Bolt | +44 % | **+19 %** | +73 % | **+34 %** | 15,6 % | **9,0 %** |
+| TimesFM 3 | +5 % | +9 % | +11 % | +14 % | 6,6 % | 11,2 % |
+| TimesFM 3 in-context | +3 % | +6 % | +9 % | +7 % | 6,3 % | 8,6 % |
+| Chronos-2 in-context | −1 % | −1 % | +6 % | +5 % | 6,0 % | 6,2 % |
+| ETS (témoin) | +5 % | +5 % | +6 % | +6 % | 3,7 % | 3,7 % |
+
+Les deux fenêtres d'hiver (04/01 et 01/02) sont plus difficiles pour Bottom-Up chez tous les
+modèles biaisés, d'où des chiffres plus forts sur 6 fenêtres.
+
+- Pour **TimesFM 2.5, Moirai 2 et Chronos-Bolt**, la queue retire la moitié à la quasi-totalité
+  du biais : Moirai 2 rejoint Chronos-2, TimesFM 2.5 et Chronos-Bolt s'en rapprochent sans
+  l'atteindre.
+- Pour **TimesFM 3**, dont la moyenne n'était déjà presque pas biaisée, la queue ajoute trop :
+  la somme du bas dépasse le Total (1,03 sur la fenêtre du 01/02) et l'incohérence monte.
+- Pour **Chronos-2** (21 quantiles, 0,01-0,99), la correction est négligeable, comme prévu.
+
+**Règle retenue pour la suite** : moyenne + queue pour TimesFM 2.5, Moirai 2 et Chronos-Bolt ;
+moyenne simple pour Chronos-2 et TimesFM 3. Cette règle a été choisie après avoir vu les
+résultats, sur un critère qui ne regarde pas l'erreur : la somme du bas contre le Total.
+
+### 2. Ce que la correction change aux conclusions
+
+| Modèle (règle retenue) | WRMSSE de base | contre ETS | MASE contre ETS (avant → après) | Impact MinT, WRMSSE | Impact WLS-struct, WRMSSE |
+|---|---:|---:|---:|---:|---:|
+| TimesFM 2.5 | 0,800 | −8,1 % | −8,9 % → −6,3 % | +2,0 % | −0,7 % |
+| Moirai 2 | 0,817 | −6,1 % | −8,2 % → −3,5 % | +10,0 % | −2,2 % |
+| Chronos-Bolt | 0,836 | −3,9 % | −8,6 % → −5,1 % | +0,1 % | −1,0 % |
+
+- Le WRMSSE de base ne bouge presque pas (moins de 0,2 %) : la correction touche surtout le bas
+  de la hiérarchie, peu pondéré en dollars.
+- **L'avance en MASE de ces trois modèles sur ETS était en partie un artefact** : elle passe de
+  −8 à −9 % à −3,5 à −6 %. Le MASE, fait pour la médiane, pénalise une moyenne plus haute.
+- MinT reste neutre ou nuisible, WLS-struct reste la meilleure méthode (−0,7 à −2,2 %).
+- Les tests appariés ne changent pas : les TSFM battent ETS en WRMSSE entre séries (Wilcoxon,
+  p Holm < 0,001), jamais dans le temps (DM par blocs, p Holm = 1).
+
+### 3. Pourquoi MinT déraille
+
+| Cellule | λ | Plus grand résidu réduit | Base | WLS-var | MinT | MinT sans le pas extrême | MinT résidus écrêtés | MinT λ = 1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Moirai 2, fenêtre du 04/01 | 0,89 | 5,3 | 0,711 | 0,707 | **1,025** | 1,031 | 0,926 | 0,707 |
+| TimesFM 3, fenêtre du 01/02 | 0,93 | 5,3 | 0,778 | 0,770 | **1,215** | 1,213 | 1,341 | 0,770 |
+| Chronos-2 in-context, 04/01 (témoin) | 0,88 | 5,3 | 0,712 | 0,710 | 0,717 | 0,717 | 0,712 | 0,710 |
+| ETS, 01/02 (témoin) | 0,86 | 5,3 | 0,780 | 0,779 | 0,786 | 0,787 | 0,780 | 0,779 |
+
+(RMSSE moyen de toutes les séries, prévisions moyenne + queue.)
+
+- **Ce n'est pas un résidu aberrant.** Aucun résidu ne dépasse 5,3 écarts-types, le même maximum
+  que les témoins ; retirer le pas de temps le plus extrême ne change rien, écrêter les résidus
+  aide un peu Moirai 2 et aggrave TimesFM 3. Aucune série n'a une variance nulle.
+- **Ce n'est pas une direction dominante.** Le premier vecteur singulier des résidus réduits
+  pèse 9 % pour les cellules en panne contre 9-11 % pour les témoins.
+- **C'est bien la partie hors diagonale** : MinT avec λ = 1 redonne exactement WLS-var et
+  supprime la panne. Avec 28 résidus pour 2 114 séries, la covariance de rang faible est mal
+  estimée ; selon la fenêtre, elle tombe sur une combinaison qui déplace beaucoup le Total
+  (correction moyenne 2,7 contre 0,5 pour les témoins, 284 unités sur le Total de Moirai 2).
+  Rien dans les résidus ne permet de prévoir quelles fenêtres seront touchées : mêmes λ, même
+  forme que les témoins.
+- Avec la moyenne + queue, une cellule de plus dépasse +10 % (TimesFM 3 in-context, 01/02) :
+  la panne n'est pas liée au biais de la grille.
+
+### Lecture
+
+1. **La queue exponentielle corrige le biais de grille** de TimesFM 2.5, Moirai 2 et
+   Chronos-Bolt sans relancer les modèles, mais elle ne doit pas être appliquée à un modèle
+   dont la moyenne est déjà juste (TimesFM 3). Le contrôle « somme du bas / Total » suffit pour
+   choisir.
+2. **Les conclusions de la section 1 decies tiennent** : TSFM devant ETS en WRMSSE (entre
+   séries), MinT neutre sur M5, WLS-struct seule méthode qui gagne un peu. Seule l'avance en
+   MASE de trois modèles se réduit.
+3. **MinT à rang faible n'est pas fiable avec si peu de résidus** sur une grande hiérarchie,
+   sans signe avant-coureur. Pour le mémoire : recommander WLS-struct (ou WLS-var) sur M5, et
+   présenter MinT avec ses pannes. Piste non testée : imposer un λ minimal ou estimer la
+   covariance sur plus de résidus (plus de pas de backtest).
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 

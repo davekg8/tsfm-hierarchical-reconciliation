@@ -6,7 +6,7 @@ entrée suit le même plan : **ce qui s'est passé**, **la cause**, **ce que ça
 
 Les chiffres viennent du rapport TourismLarge (`docs/results/tourism_large/README.md`), de
 l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des configs. État au
-27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport).
+27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport ; entrées 20 et 21 : correction de la queue et diagnostic de MinT, section 1 undecies).
 
 ## Sommaire
 
@@ -314,6 +314,12 @@ faussées dans le même sens que la médiane (Bottom-Up, incohérence de 14-16 %
 MASE), et leur avance en MASE sur ETS (−8 à −9 %) est en partie un artefact. Pas besoin de
 relancer : les quantiles sont en cache.
 
+**Suite (27/11, section 1 undecies du rapport).** Corrigé depuis le cache avec `mean_tail`
+(queue exponentielle au-delà de la grille) : Bottom-Up sur le Total passe de +40-44 % à +5-19 %
+pour les trois modèles. Appliquée à TimesFM 3, la même correction surestime (somme du bas au-dessus
+du Total) : on la réserve aux trois modèles biaisés. Leur avance en MASE sur ETS tombe de −8/−9 % à
+−3,5/−6 %.
+
 **La leçon.** « Prendre la moyenne » ne suffit pas : il faut une grille qui couvre la queue, ou
 extrapoler la queue. Avant toute réconciliation sur données intermittentes, vérifier la somme
 du bas contre le Total pour chaque modèle, et noter la grille de quantiles de chaque modèle.
@@ -324,9 +330,12 @@ du bas contre le Total pour chaque modèle, et noter la grille de quantiles de c
 du 01/02), MinT augmente l'erreur de 40 à 50 % à tous les niveaux (RMSSE global de Moirai 2 :
 0,708 → 1,083). WLS-var, avec les mêmes résidus mais sans covariances, ne bouge pas (0,707).
 
-**La cause.** Non vérifiée. Le défaut vient de la partie hors diagonale (rang faible, 28 résidus
-pour 1 400 séries du bas, λ = 0,89-0,94). Hypothèse : quelques résidus de backtest extrêmes
-créent une direction de covariance dominante. Écrêter à zéro ne corrige qu'en partie (0,976).
+**La cause.** Vérifiée sur les résidus en cache (27/11, `scripts/diagnose_mint.py`, section
+1 undecies du rapport). L'hypothèse des résidus extrêmes est **fausse** : aucun résidu au-delà de
+5,3 écarts-types (comme les témoins Chronos-2 et ETS), retirer le pas le plus extrême ne change
+rien, écrêter aide peu ou aggrave. Pas de direction dominante non plus (1er vecteur singulier 9 %,
+témoins 9-11 %). C'est la covariance hors diagonale estimée sur 28 résidus pour 2 114 séries :
+λ = 1 (diagonale seule) supprime la panne. Rien ne distingue les fenêtres en panne des témoins.
 
 **Ce que ça a coûté.** Deux cellules sur 60 suffisent à faire passer l'impact moyen de MinT
 de « neutre » à +10 % (Moirai 2) et +4 % (TimesFM 3) en WRMSSE.
@@ -368,13 +377,44 @@ fenêtre ; le diagnostic de MinT (entrée 17) attend une session Colab.
 (somme du bas / Total, grille de quantiles, plus grand résidu), lisible sans télécharger les
 prévisions.
 
+## 20. Run Colab lancé depuis la version main du notebook
+
+**Ce qui s'est passé.** Le 27/11, David a relancé le notebook Colab depuis son téléphone pour
+calculer `m5_mean_tail`. Le run a fini, mais sans dossier `m5_mean_tail` : le notebook ouvert
+était celui de `main` (badge du README), dont la liste `CONFIGS` relance `m5_mean`. Les résultats
+étaient identiques au run précédent.
+
+**La cause.** Les changements (config, `CONFIGS`, étape de diagnostic) n'existaient que sur la
+branche de travail, pas encore fusionnée ; le badge pointe toujours vers `main`.
+
+**Ce que ça a coûté.** Un run Colab (CPU, depuis le cache) et un aller-retour.
+
+**La leçon.** Quand un run dépend d'une branche non fusionnée, donner le lien Colab de la branche
+(`colab.research.google.com/github/<dépôt>/blob/<branche>/notebooks/colab_run.ipynb`) et dire quel
+dossier de résultats doit apparaître.
+
+## 21. Correction de la queue appliquée deux fois dans le diagnostic de MinT
+
+**Ce qui s'est passé.** Dans `diag_mint.csv`, les lignes « + mean_tail » ont des erreurs de MinT
+différentes des lignes sans suffixe alors que la prévision de base est identique.
+
+**La cause.** La config `m5_mean_tail` applique déjà `mean_tail` au chargement ; le script
+ré-appliquait `repoint(base, "mean_tail")`, ce qui laisse la prévision inchangée mais décale les
+résidus une seconde fois.
+
+**Ce que ça a coûté.** Ces lignes sont fausses et ont été ignorées dans le rapport ; les lignes sans
+suffixe sont les bonnes (elles retrouvent les erreurs du run). Le script ne refait plus la
+correction quand la config a un `point_override`.
+
+**La leçon.** Une transformation qui modifie les résidus doit être idempotente, ou le code doit
+savoir si elle a déjà été faite.
+
 ---
 
 ## Ce qui reste ouvert
 
-- Corriger la moyenne de TimesFM 2.5, Moirai 2 et Chronos-Bolt sur M5 (queue au-delà de q0,9,
-  depuis les quantiles en cache) et refaire leurs lignes des tableaux (entrée 16).
-- Diagnostiquer les deux pannes de MinT à rang faible sur les résidus en cache (entrée 17).
+- MinT à rang faible sur M5 : tester un λ minimal ou plus de résidus de backtest (entrée 17).
+- Tests tenant compte de la dépendance entre séries (bootstrap par sous-arbre).
 - Refaire les campagnes TourismLarge principales en moyenne, pour des verdicts H1 et H2 qui ne
   dépendent pas de la médiane.
 - Tester H4 maintenant que les quantiles sont gardés.

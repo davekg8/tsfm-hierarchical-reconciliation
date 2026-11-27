@@ -45,7 +45,7 @@ import pandas as pd
 
 from . import data
 from .coherence import relative_incoherence
-from .forecasters import FORECASTERS, BaseForecast, base_forecast
+from .forecasters import FORECASTERS, BaseForecast, base_forecast, point_from_quantiles
 from .metrics import scales
 from .reconciliation import LOWRANK_METHODS, METHODS, TD_METHODS, nested_levels, shrinkage_lowrank
 
@@ -103,13 +103,36 @@ def load_base(path: Path) -> tuple[BaseForecast, str, float]:
 
 
 def prepare_base(base: BaseForecast, used: str, cfg: dict) -> BaseForecast:
-    """Apply ``residuals.fitted_window`` (last k fitted residuals only) to a cached forecast."""
+    """Apply ``residuals.fitted_window`` (last k fitted residuals only) to a cached forecast,
+    then ``point_override`` (see `repoint`)."""
     k = residual_config(cfg).get("fitted_window")
     if k and used == "fitted" and base.resid.shape[1] > k:
         base = BaseForecast(
             base.mean, base.resid[:, -k:], base.quantiles, base.levels, base.resid_quantiles
         )
+    po = cfg.get("point_override")
+    if po:
+        base = repoint(base, po["to"], po.get("from", "mean"))
     return base
+
+
+def repoint(base: BaseForecast, to: str, old: str = "mean") -> BaseForecast:
+    """Recompute the point forecast of a cached forecast from its quantiles, without the model.
+
+    The forecast becomes ``point_from_quantiles(quantiles, levels, to)``. Backtest residuals
+    (y - one-step point) are shifted by old point - new point, the one-step points coming from
+    ``resid_quantiles`` with the rule ``old`` the run used. Forecasts without quantiles (ETS,
+    naive, Croston) are returned unchanged.
+    """
+    if base.quantiles is None or base.levels is None:
+        return base
+    lv = np.asarray(base.levels, dtype=float)
+    mean = point_from_quantiles(base.quantiles.astype(float), lv, to)
+    resid = base.resid
+    if base.resid_quantiles is not None:
+        rq = base.resid_quantiles.astype(float)
+        resid = resid + point_from_quantiles(rq, lv, old) - point_from_quantiles(rq, lv, to)
+    return BaseForecast(mean, resid, base.quantiles, base.levels, base.resid_quantiles)
 
 
 def load_dataset(cfg: dict, data_dir: str = "data"):
