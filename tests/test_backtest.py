@@ -250,3 +250,33 @@ def test_run_model_alias_uses_named_forecaster_and_own_cache(tmp_path, monkeypat
     cache = sorted(p.name.split("_h")[0] for p in (tmp_path / "Synthetic" / "cache").iterdir())
     assert cache == ["v0", "v1"]
     assert cfg["model_kwargs"]["v1"]["forecaster"] == "fake"  # config left untouched
+
+
+def test_mean_tail_recovers_skewed_mean():
+    """mean_tail on a 0.1 ... 0.9 grid gets close to the true mean of an exponential law."""
+    from scipy import stats
+
+    from tsfm_hier.forecasters import point_from_quantiles
+
+    lv = np.arange(1, 10) / 10
+    q = stats.expon().ppf(lv)[None, :]
+    assert point_from_quantiles(q, lv, "mean")[0] < 0.92
+    assert abs(point_from_quantiles(q, lv, "mean_tail")[0] - 1.0) < 0.01
+    sym = stats.norm(5, 1).ppf(lv)[None, :]
+    assert abs(point_from_quantiles(sym, lv, "mean_tail")[0] - 5.0) < 1e-9
+
+
+def test_repoint_shifts_backtest_residuals():
+    from tsfm_hier.experiment import repoint
+    from tsfm_hier.forecasters import BaseForecast, point_from_quantiles
+
+    rng = np.random.default_rng(0)
+    lv = np.arange(1, 10) / 10
+    q = np.sort(rng.gamma(0.5, 2.0, size=(4, 9, 3)), axis=1)
+    rq = np.sort(rng.gamma(0.5, 2.0, size=(4, 9, 5)), axis=1)
+    y = rng.poisson(1.0, size=(4, 5)).astype(float)
+    old = BaseForecast(point_from_quantiles(q, lv), y - point_from_quantiles(rq, lv), q, lv, rq)
+    new = repoint(old, "mean_tail")
+    np.testing.assert_allclose(new.mean, point_from_quantiles(q, lv, "mean_tail"))
+    np.testing.assert_allclose(new.resid, y - point_from_quantiles(rq, lv, "mean_tail"))
+    assert repoint(BaseForecast(old.mean, old.resid), "mean_tail").mean is old.mean

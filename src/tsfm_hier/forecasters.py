@@ -73,7 +73,7 @@ class BaseForecast:
     resid_quantiles: np.ndarray | None = None
 
 
-POINTS = ("median", "mean")
+POINTS = ("median", "mean", "mean_tail")
 
 
 def point_from_quantiles(q: np.ndarray, levels, how: str = "mean") -> np.ndarray:
@@ -95,11 +95,33 @@ def point_from_quantiles(q: np.ndarray, levels, how: str = "mean") -> np.ndarray
             return q[:, j]
         w = (0.5 - lv[j - 1]) / (lv[j] - lv[j - 1])
         return (1 - w) * q[:, j - 1] + w * q[:, j]
-    if how != "mean":
+    if how not in ("mean", "mean_tail"):
         raise ValueError(f"point must be one of {POINTS}, got {how!r}")
     shape = (1, -1) + (1,) * (q.ndim - 2)
     mid = 0.5 * (q[:, 1:] + q[:, :-1]) * np.diff(lv).reshape(shape)
-    return q[:, 0] * lv[0] + mid.sum(axis=1) + q[:, -1] * (1 - lv[-1])
+    if how == "mean" or len(lv) < 2:
+        return q[:, 0] * lv[0] + mid.sum(axis=1) + q[:, -1] * (1 - lv[-1])
+    return mid.sum(axis=1) + _tail_integrals(q, lv)
+
+
+def _tail_integrals(q: np.ndarray, lv: np.ndarray) -> np.ndarray:
+    """Integrals of the quantile function below the first and above the last level, with
+    exponential tails (``mean_tail``) instead of flat ones.
+
+    Right tail: Q(p) = Q(p_K) + b log((1 - p_K) / (1 - p)) for p > p_K, with b fitted on the
+    last two levels, b = (Q(p_K) - Q(p_K-1)) / log((1 - p_K-1) / (1 - p_K)); its integral is
+    (1 - p_K) (Q(p_K) + b): b is the mean excess beyond the last quantile. Left tail: the
+    mirror image, Q(p) = Q(p_1) - a log(p_1 / p), integral p_1 (Q(p_1) - a), floored at 0
+    when Q(p_1) >= 0 (sales cannot be negative). On a grid 0.1 ... 0.9 the flat right tail
+    of ``mean`` drops the mass beyond q0.9, which carries much of the mean of skewed
+    intermittent sales (M5): the bottom series then sum to ~86 % of the total.
+    """
+    p1, p2, pk1, pk = lv[0], lv[1], lv[-2], lv[-1]
+    b = np.maximum(q[:, -1] - q[:, -2], 0.0) / np.log((1 - pk1) / (1 - pk))
+    a = np.maximum(q[:, 1] - q[:, 0], 0.0) / np.log(p2 / p1)
+    low = q[:, 0] - a
+    low = np.where(q[:, 0] >= 0, np.maximum(low, 0.0), low)
+    return p1 * low + (1 - pk) * (q[:, -1] + b)
 
 
 def _with_point(q: np.ndarray, levels, point: str) -> BaseForecast:
