@@ -579,6 +579,22 @@ def _mean_point(fn):
 for _name in TSFM_MEAN:
     FORECASTERS[f"{_name}_mean"] = _mean_point(FORECASTERS[_name])
 
+# TourismLarge in mean (27/11): the cleaned foundation models of tourism_12origins.yaml and
+# tourism_tsfm_zoo.yaml (all run in median), rerun with the mean of their quantiles, quantiles
+# kept in the cache. mean_tail for the 0.1-0.9 grids is applied afterwards from the cache
+# (point_override with a list of models, configs/tourism_mean_tail.yaml).
+TSFM_MEAN_TOURISM = (
+    "chronos_bolt_small_clip",
+    "chronos2_in_context_clip",
+    "chronos2_univariate_clip",
+    "timesfm25_clip",
+    "timesfm3_univariate_clip",
+    "timesfm3_in_context_clip",
+    "moirai2_small_clip",
+)
+for _name in TSFM_MEAN_TOURISM:
+    FORECASTERS[f"{_name}_mean"] = _mean_point(FORECASTERS[_name])
+
 RESID_SOURCES = ("auto", "fitted", "backtest")
 
 

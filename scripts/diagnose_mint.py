@@ -94,7 +94,7 @@ def main() -> None:
         k = int(k)
         cutoff = cutoffs[k]
         base, used, _ = load_base(Path(args.cache) / cache_name(cfg, model, cutoff))
-        base = prepare_base(base, used, cfg)
+        base = prepare_base(base, used, cfg, model)
         y_train, y_test = Y[:, :cutoff], Y[:, cutoff : cutoff + h]
         _, rscale = metric_scales(y_train, cfg)
         r = base.resid
@@ -120,7 +120,9 @@ def main() -> None:
         cases = [(base, "")]
         # point_override already applied mean_tail: repointing again would shift the
         # residuals a second time (the "+ mean_tail" rows of the first m5_mean_tail run).
-        if base.quantiles is not None and not cfg.get("point_override"):
+        po = cfg.get("point_override")
+        repointed = bool(po) and (po.get("models") is None or model in po["models"])
+        if base.quantiles is not None and not repointed:
             cases.append((repoint(base, "mean_tail"), " + mean_tail"))
         for b, suffix in cases:
             for name, spec in variants(b):

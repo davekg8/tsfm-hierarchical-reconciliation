@@ -1,0 +1,78 @@
+# TourismLarge, règle finale de prévision ponctuelle (27/11) : configs/tourism_mean.yaml relu
+# depuis le cache, sans relancer aucun modèle. Même règle que M5 (rapport, section 1 undecies) :
+#   - mean_tail (queues exponentielles au-delà du premier et du dernier quantile) pour les
+#     modèles dont la grille s'arrête à 0,1-0,9 et dont la moyenne à queue plate est trop basse :
+#     TimesFM 2.5, Moirai 2, Chronos-Bolt ;
+#   - mean (inchangé) pour Chronos-2 (grille 0,01-0,99) et TimesFM 3 (mean_tail lui nuit sur M5).
+# Les résidus de backtest sont décalés de la même façon (experiment.repoint). ETS et le naïf ne
+# changent pas. Les noms de modèles restent ceux de tourism_mean (même cache).
+#
+# À lancer après tourism_mean : quelques minutes sur CPU.
+#   python scripts/run_experiment.py    --config configs/tourism_mean_tail.yaml
+#   python scripts/significance_tests.py --config configs/tourism_mean_tail.yaml
+point_override:
+  from: mean
+  to: mean_tail
+  models: [timesfm25_clip_mean, moirai2_small_clip_mean, chronos_bolt_small_clip_mean]
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 12
+origin_step: 12
+models:
+  # Références (relues depuis le cache de tourism_12origins)
+  - seasonal_naive_clip
+  - ets_clip
+  # Modèles de fondation, prévision = moyenne des quantiles (à calculer), du plus utile au moins
+  # utile : si le run coupe, les deux meilleures bases sont déjà en cache.
+  - chronos2_in_context_clip_mean
+  - timesfm3_in_context_clip_mean
+  - chronos2_univariate_clip_mean
+  - timesfm3_univariate_clip_mean
+  - moirai2_small_clip_mean
+  - chronos_bolt_small_clip_mean
+  - timesfm25_clip_mean
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  pairs:
+    # Les TSFM (moyenne) face à ETS, sans puis avec MinT
+    - [chronos2_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm3_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm25_clip_mean/none, ets_clip/none]
+    - [moirai2_small_clip_mean/none, ets_clip/none]
+    - [chronos_bolt_small_clip_mean/none, ets_clip/none]
+    - [chronos2_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm3_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    # Les deux meilleures bases, et l'in-context
+    - [timesfm3_in_context_clip_mean/none, chronos2_in_context_clip_mean/none]
+    - [chronos2_in_context_clip_mean/none, chronos2_univariate_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/none, timesfm3_univariate_clip_mean/none]
+    # MinT et Bottom-Up apportent-ils encore un gain une fois la médiane remplacée ?
+    - [chronos2_in_context_clip_mean/mint_shrink, chronos2_in_context_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/mint_shrink, timesfm3_in_context_clip_mean/none]
+    - [timesfm25_clip_mean/mint_shrink, timesfm25_clip_mean/none]
+    - [ets_clip/mint_shrink, ets_clip/none]
+    - [chronos2_in_context_clip_mean/bu, chronos2_in_context_clip_mean/none]
+    - [chronos2_in_context_clip_mean/td_fcst_prop, chronos2_in_context_clip_mean/mint_shrink]
+  ranking:
+    models: [seasonal_naive_clip, ets_clip, chronos2_in_context_clip_mean,
+             timesfm3_in_context_clip_mean, chronos2_univariate_clip_mean,
+             timesfm3_univariate_clip_mean, moirai2_small_clip_mean,
+             chronos_bolt_small_clip_mean, timesfm25_clip_mean]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

@@ -1,0 +1,86 @@
+# TourismLarge en moyenne (27/11) : les campagnes principales sur Tourism (tourism_12origins.yaml,
+# tourism_tsfm_zoo.yaml) ont pris la MÉDIANE (q0,5) comme prévision ponctuelle des modèles de
+# fondation ; M5 prend la MOYENNE de leur fonction quantile depuis le 26/11 (m5_mean.yaml,
+# m5_mean_tail.yaml). Pour le preprint, les deux jeux doivent suivre la même règle : ce run refait
+# les 7 modèles de fondation nettoyés de Tourism en moyenne. Pourquoi : rapport, section 1 duodecies,
+# et docs/failures_and_lessons.md, entrée 22.
+#
+# Même protocole que tourism_12origins / tourism_tsfm_zoo : 12 origines espacées de 12 mois (tests
+# 2005 à 2016), 36 résidus à un pas par backtest, nettoyage des pics k = 5 pour tous les modèles,
+# mêmes réconciliations (Top-Down compris). Seule change la prévision ponctuelle :
+#   - modèles *_clip_mean = point_from_quantiles(..., "mean") (grille de chaque modèle,
+#     queues plates) ; les résidus de backtest utilisent la même règle ;
+#   - les quantiles complets et ceux du backtest sont gardés dans le cache (nouveaux fichiers,
+#     les caches médiane ne contiennent pas les quantiles) : configs/tourism_mean_tail.yaml en
+#     tire la moyenne corrigée de la queue sans relancer les modèles.
+# Le naïf saisonnier et ETS (sans quantiles) sont relus depuis le cache de tourism_12origins.
+#
+# Coût sur T4 (temps mesurés des runs médiane, même nombre d'appels) : TimesFM 2.5 ~57 min,
+# TimesFM 3 série par série ~12 min, TimesFM 3 in-context ~10 min, Chronos-2 in-context ~6 min,
+# Chronos-2 série par série ~5 min, Chronos-Bolt ~1-2 min, Moirai 2 ~1 min : ~1 h 35 de calcul,
+# ~1 h 50 avec l'installation et le téléchargement des poids. Chaque prévision est mise en cache
+# dès qu'elle est calculée : une session coupée reprend où elle s'était arrêtée.
+#   python scripts/run_experiment.py    --config configs/tourism_mean.yaml
+#   python scripts/significance_tests.py --config configs/tourism_mean.yaml
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 12
+origin_step: 12
+models:
+  # Références (relues depuis le cache de tourism_12origins)
+  - seasonal_naive_clip
+  - ets_clip
+  # Modèles de fondation, prévision = moyenne des quantiles (à calculer), du plus utile au moins
+  # utile : si le run coupe, les deux meilleures bases sont déjà en cache.
+  - chronos2_in_context_clip_mean
+  - timesfm3_in_context_clip_mean
+  - chronos2_univariate_clip_mean
+  - timesfm3_univariate_clip_mean
+  - moirai2_small_clip_mean
+  - chronos_bolt_small_clip_mean
+  - timesfm25_clip_mean
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - td_avg_prop
+  - td_prop_avg
+  - td_fcst_prop
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  pairs:
+    # Les TSFM (moyenne) face à ETS, sans puis avec MinT
+    - [chronos2_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm3_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm25_clip_mean/none, ets_clip/none]
+    - [moirai2_small_clip_mean/none, ets_clip/none]
+    - [chronos_bolt_small_clip_mean/none, ets_clip/none]
+    - [chronos2_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm3_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    # Les deux meilleures bases, et l'in-context
+    - [timesfm3_in_context_clip_mean/none, chronos2_in_context_clip_mean/none]
+    - [chronos2_in_context_clip_mean/none, chronos2_univariate_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/none, timesfm3_univariate_clip_mean/none]
+    # MinT et Bottom-Up apportent-ils encore un gain une fois la médiane remplacée ?
+    - [chronos2_in_context_clip_mean/mint_shrink, chronos2_in_context_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/mint_shrink, timesfm3_in_context_clip_mean/none]
+    - [timesfm25_clip_mean/mint_shrink, timesfm25_clip_mean/none]
+    - [ets_clip/mint_shrink, ets_clip/none]
+    - [chronos2_in_context_clip_mean/bu, chronos2_in_context_clip_mean/none]
+    - [chronos2_in_context_clip_mean/td_fcst_prop, chronos2_in_context_clip_mean/mint_shrink]
+  ranking:
+    models: [seasonal_naive_clip, ets_clip, chronos2_in_context_clip_mean,
+             timesfm3_in_context_clip_mean, chronos2_univariate_clip_mean,
+             timesfm3_univariate_clip_mean, moirai2_small_clip_mean,
+             chronos_bolt_small_clip_mean, timesfm25_clip_mean]
+    methods: [none, bu, td_fcst_prop, mint_shrink]

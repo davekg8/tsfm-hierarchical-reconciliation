@@ -13,6 +13,7 @@ chiffres CPU et GPU sont identiques sur les origines communes.
 | Tout nettoyé | [`tourism_clip_all.yaml`](../../../configs/tourism_clip_all.yaml) | les 5 modèles, chacun avec et sans nettoyage | 4 (tests 2013 à 2016) |
 | 12 origines | [`tourism_12origins.yaml`](../../../configs/tourism_12origins.yaml) | les 5 modèles, chacun avec et sans nettoyage | 12 (tests 2005 à 2016, GPU T4) |
 | Autres TSFM et Top-Down | [`tourism_tsfm_zoo.yaml`](../../../configs/tourism_tsfm_zoo.yaml) | TimesFM 2.5, TimesFM 3 (série par série et in-context), Moirai 2 small, avec et sans nettoyage, + ETS et Chronos-2 ; 3 variantes de Top-Down | 12 (tests 2005 à 2016, GPU) |
+| Moyenne (à lancer) | [`tourism_mean.yaml`](../../../configs/tourism_mean.yaml), [`tourism_mean_tail.yaml`](../../../configs/tourism_mean_tail.yaml) | les 7 TSFM nettoyés en moyenne des quantiles (+ queue pour les grilles 0,1-0,9), ETS et naïf ; mêmes réconciliations | 12 (tests 2005 à 2016, GPU) |
 
 TourismLarge : 555 séries, 8 niveaux (dont 304 séries Région × Motif au bas), horizon 12 mois.
 Chaque modèle passe par six méthodes : aucune, BU, OLS, WLS-struct, WLS-var, MinT-shrink.
@@ -27,6 +28,12 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Tourism refait en moyenne (section 1 duodecies, 27/11, run préparé).** Les campagnes
+  principales de Tourism ont pris la médiane des TSFM, M5 leur moyenne : une somme de médianes
+  sous-estime le total (12-17 % sur Tourism, 31 % sur M5), ce qui fausse Bottom-Up,
+  l'incohérence et l'apport de MinT. `tourism_mean.yaml` refait les 7 TSFM nettoyés en moyenne
+  (~1 h 50 sur T4), `tourism_mean_tail.yaml` applique la même règle de queue que M5. Les
+  sections 1 sexies à 1 nonies sont à lire comme des résultats « médiane ».
 - **M5 en moyenne, 6 fenêtres (section 1 decies, 27/11).** La moyenne des quantiles règle le
   piège de la médiane pour Chronos-2 et TimesFM 3 (Bottom-Up redevient normal, incohérence
   5,5-6,5 %), mais pas pour TimesFM 2.5, Moirai 2 et Chronos-Bolt, dont la grille s'arrête à
@@ -1165,6 +1172,77 @@ résultats, sur un critère qui ne regarde pas l'erreur : la somme du bas contre
    sans signe avant-coureur. Pour le mémoire : recommander WLS-struct (ou WLS-var) sur M5, et
    présenter MinT avec ses pannes. Piste non testée : imposer un λ minimal ou estimer la
    covariance sur plus de résidus (plus de pas de backtest).
+
+## 1 duodecies. Pourquoi TourismLarge est refait en moyenne (run préparé le 27/11)
+
+Les campagnes principales de TourismLarge (sections 1 sexies à 1 nonies : 12 origines, autres
+TSFM et Top-Down, gain de la réconciliation, groupes de Chronos-2) ont pris la **médiane**
+(q0,5) comme prévision ponctuelle des modèles de fondation. M5 prend la **moyenne** de leur
+fonction quantile depuis le 26/11 (sections 1 decies et 1 undecies). Un même mémoire ne peut
+pas comparer deux jeux dont la prévision ponctuelle ne suit pas la même règle : le run
+[`tourism_mean.yaml`](../../../configs/tourism_mean.yaml) refait Tourism en moyenne. Cette
+section explique comment on en est arrivé là ; l'histoire complète des erreurs est dans
+[`docs/failures_and_lessons.md`](../../failures_and_lessons.md), entrées 1, 2, 16 et 22.
+
+### 1. Le problème : une somme de médianes n'est pas la médiane de la somme
+
+La médiane minimise l'erreur absolue (MASE) ; la moyenne minimise l'erreur quadratique (RMSSE)
+et, surtout, elle **s'additionne** : la somme des moyennes du bas est la moyenne du total. Ce
+n'est pas vrai pour la médiane. Sur des séries asymétriques à droite (petites séries de
+tourisme, ventes intermittentes), la médiane de chaque série du bas est sous sa moyenne, et la
+somme des médianes du bas sous-estime le total. Or la réconciliation (Bottom-Up, OLS, WLS,
+MinT) travaille par sommes et par projections au sens quadratique : elle suppose implicitement
+des prévisions de moyenne.
+
+### 2. Chronologie
+
+| Date | Ce qu'on a vu | Ce qu'on a fait |
+|---|---|---|
+| 24/11 | Le pipeline reprend la sortie des TSFM, qui est la médiane (même la sortie `mean` de Chronos-2). | Rien : choix non examiné. |
+| 25/11 (section 4) | Sur Tourism, la somme des médianes du bas de Chronos-Bolt sous-estime le total de 12 à 17 % ; la médiane est sous la moyenne pour 99 % des séries du bas. Avec la moyenne des quantiles, le gain RMSSE de MinT passe de −4,1 % à −1,8 %. | Vérifié par un script à part (`check_median_bias.py`), noté dans le rapport. **Le pipeline reste en médiane** : les campagnes 12 origines et TSFM-zoo tournent en médiane. |
+| 26/11 (M5, médiane) | Sur des ventes à ~70 % de zéros, la médiane vaut 0 sur **71 % des séries du bas** et la somme du bas ne fait que **69 % des ventes**. Bottom-Up s'effondre (RMSSE du Total 2,21 contre 0,56 sans réconciliation pour Chronos-2 in-context), l'incohérence monte à 0,41-0,51 contre 0,07 pour ETS, et une partie du gain de MinT ne fait que corriger ce biais. | Décision de David : garder le run médiane comme analyse du piège, relancer M5 en moyenne (`m5_mean.yaml`, PR #20), quantiles gardés en cache. |
+| 26/11 (PR #21) | Reproduction du papier Chronos-2 (§6.5) sur Tourism : son 15,2 % d'incohérence univariée est celui de la médiane. Avec la moyenne, Chronos-2 in-context descend de ~15 % à 6-7 %, **au niveau d'ETS (~8 %)**. | Noté : le constat « les TSFM sont 2 à 3 fois plus incohérents qu'ETS » est en grande partie un artefact de la médiane. |
+| 27/11 (M5, moyenne) | La moyenne règle le piège pour Chronos-2 (grille 0,01-0,99) et TimesFM 3, pas pour TimesFM 2.5, Moirai 2 et Chronos-Bolt (grille 0,1-0,9 : somme du bas 12-16 % sous le Total). La queue exponentielle (`mean_tail`) corrige ces trois-là et nuit à TimesFM 3. | Règle fixée : `mean_tail` pour les grilles 0,1-0,9 trop basses, `mean` pour Chronos-2 et TimesFM 3 (PR #24). |
+| 27/11 | **Constat : Tourism est resté en médiane.** Les sections 1 sexies à 1 nonies et les comparaisons Tourism / M5 mélangent deux règles. | Ce run : Tourism refait avec la même règle que M5. |
+
+### 3. Ce que la médiane a pu fausser sur Tourism
+
+Les conclusions suivantes de Tourism sont suspectes, parce qu'elles reposent sur des sommes de
+prévisions du bas ou sur l'écart MASE / RMSSE :
+
+- **Incohérence (H1)** : TSFM 12 à 20 % contre ~8 % pour ETS (sections 2, 1 sexies). PR #21
+  suggère qu'en moyenne ils sont au niveau d'ETS ; le constat « plus stables dans le temps
+  qu'ETS » est à revérifier (il n'a pas été retrouvé sur M5).
+- **Coût de Bottom-Up pour les TSFM** (+3 à +4 % de MASE, section 1 octies) : une somme de
+  médianes trop basse le gonfle mécaniquement.
+- **MinT coûte +3 % de MASE aux TSFM et rien à ETS** (sections 1 septies, 1 octies) : MinT
+  remonte les médianes du bas vers la moyenne, ce qui pénalise l'erreur absolue. Avec la
+  moyenne, ce coût devrait se réduire ; le gain RMSSE de MinT aussi (−4,1 % → −1,8 % pour
+  Chronos-Bolt en section 4).
+- **Avance des TSFM sur ETS en MASE** (−5,4 % pour Chronos-2 in-context, −3,5 à −4,9 % pour les
+  autres) : la médiane est l'optimum du MASE, la moyenne peut réduire cette avance (sur M5,
+  elle passe de −8/−9 % à −3,5/−6 % pour trois modèles) et améliorer le RMSSE.
+
+Ce qui ne dépend pas de la prévision ponctuelle reste valable : nettoyage des pics, choix des
+12 origines, méthode des tests appariés, taille des groupes de Chronos-2 (les variantes
+comparées partagent la même médiane), Top-Down à proportions historiques.
+
+### 4. Le run préparé
+
+| Config | Rôle | Coût |
+|---|---|---|
+| [`tourism_mean.yaml`](../../../configs/tourism_mean.yaml) | Les 7 TSFM nettoyés (`*_clip_mean`) sur les 12 origines, prévision = moyenne des quantiles (queues plates), résidus de backtest avec la même règle, quantiles gardés en cache. Naïf et ETS relus depuis le cache. Mêmes réconciliations (Top-Down compris) et tests appariés. | GPU, ~1 h 35 de calcul sur T4 (temps mesurés en médiane : TimesFM 2.5 ~57 min, TimesFM 3 ~22 min pour ses deux modes, Chronos-2 ~11 min, Moirai 2 et Chronos-Bolt ~3 min), ~1 h 50 avec l'installation |
+| [`tourism_mean_tail.yaml`](../../../configs/tourism_mean_tail.yaml) | Règle finale, comme M5 : `mean_tail` pour TimesFM 2.5, Moirai 2 et Chronos-Bolt, `mean` pour les autres (option `point_override.models`). | CPU, quelques minutes depuis le cache |
+
+Les caches médiane ne peuvent pas servir : ils datent d'avant la PR #20 et ne contiennent que
+la prévision ponctuelle, pas les quantiles. Les variantes sans nettoyage ne sont pas refaites
+(elles ne servaient qu'à mesurer l'effet du pic de 2013, qui ne dépend pas de la règle).
+
+**À vérifier quand le run aura tourné** : (1) l'incohérence des TSFM tombe-t-elle au niveau
+d'ETS pour les 7 modèles, et la somme du bas rejoint-elle le Total ? (2) le coût de Bottom-Up
+et le coût en MASE de MinT pour les TSFM disparaissent-ils ? (3) l'avance des TSFM sur ETS en
+MASE tient-elle, et devient-elle visible en RMSSE ? (4) le profil 2005-2013 / 2014-2016
+change-t-il ? Les sections 1 sexies à 1 nonies resteront dans le rapport, marquées « médiane ».
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 
