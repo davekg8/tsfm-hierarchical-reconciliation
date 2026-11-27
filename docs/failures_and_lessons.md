@@ -409,12 +409,35 @@ correction quand la config a un `point_override`.
 **La leçon.** Une transformation qui modifie les résidus doit être idempotente, ou le code doit
 savoir si elle a déjà été faite.
 
+## 23. Tests appariés qui comptaient les séries comme indépendantes
+
+**Ce qui s'est passé.** Depuis la section 1 quinquies, les tests « entre séries » (Wilcoxon,
+bootstrap qui tire les séries une à une, Nemenyi / MCB sur toutes les séries) traitent les 555
+ou 2 114 séries comme des observations indépendantes. Plusieurs conclusions ont été écrites
+comme « significatives entre séries » sur cette base, notamment « les TSFM battent ETS en
+WRMSSE sur M5 » (Wilcoxon p Holm < 0,001) et l'effet de MinT sur Tourism.
+
+**La cause.** Dans une hiérarchie, un agrégat est la somme de ses enfants et les séries d'un
+même État, magasin, motif ou rayon partagent leurs chocs. Le nombre d'unités réellement
+indépendantes est bien plus petit que le nombre de séries.
+
+**Ce que ça a coûté.** Avec un bootstrap qui tire des sous-arbres entiers, puis sous-arbres et
+motifs croisés (section 1 terdecies), « TSFM > ETS en WRMSSE » ne tient plus sur M5, et
+l'impact de MinT sur Tourism n'est plus significatif en croisé après Holm. Chronos-2 > ETS en
+MASE sur Tourism, lui, tient. Le travail a aussi demandé de récupérer 78 fichiers de prévisions
+un par un sur Drive et de recalculer ETS et Chronos-2 sur M5 (≈ 40 min de CPU), les fichiers
+de plus de 10 Mo ne passant pas le connecteur (entrée 19, toujours pas résolue).
+
+**La leçon.** Dans une hiérarchie, l'unité statistique n'est pas la série : choisir dès le
+départ des tests dont les unités sont indépendantes (périodes de test en blocs, sous-arbres),
+et garder les tests par série pour la description. Et écrire en fin de run un petit fichier des
+pertes par série et par fenêtre, pour pouvoir refaire les tests sans les prévisions.
+
 ---
 
 ## Ce qui reste ouvert
 
 - MinT à rang faible sur M5 : tester un λ minimal ou plus de résidus de backtest (entrée 17).
-- Tests tenant compte de la dépendance entre séries (bootstrap par sous-arbre).
 - Refaire les campagnes TourismLarge principales en moyenne, pour des verdicts H1 et H2 qui ne
   dépendent pas de la médiane.
 - Tester H4 maintenant que les quantiles sont gardés.

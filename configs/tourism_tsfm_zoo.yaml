@@ -81,3 +81,30 @@ significance:
     models: [seasonal_naive_clip, ets_clip, chronos2_in_context_clip, timesfm25_clip,
              timesfm3_univariate_clip, timesfm3_in_context_clip, moirai2_small_clip]
     methods: [none, bu, td_fcst_prop, mint_shrink]
+
+# Tests qui respectent la dépendance entre séries (scripts/dependence_tests.py,
+# tsfm_hier/dependence.py) : bootstrap par sous-arbre (États) et croisé (États x motifs),
+# MCB sur le niveau du bas seul et sur les origines.
+dependence:
+  alpha: 0.05
+  n_boot: 5000
+  metrics: [mase, rmsse]
+  levels: [Country/State/Zone/Region/Purpose]
+  pairs:
+    - [chronos2_in_context_clip/none, ets_clip/none]
+    - [timesfm3_in_context_clip/none, ets_clip/none]
+    - [timesfm25_clip/none, ets_clip/none]
+    - [moirai2_small_clip/none, ets_clip/none]
+    - [chronos2_in_context_clip/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm3_in_context_clip/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm25_clip/mint_shrink, ets_clip/mint_shrink]
+    - [moirai2_small_clip/mint_shrink, ets_clip/mint_shrink]
+    - [ets_clip/mint_shrink, ets_clip/none]
+    - [chronos2_in_context_clip/mint_shrink, chronos2_in_context_clip/none]
+    - [timesfm3_in_context_clip/mint_shrink, timesfm3_in_context_clip/none]
+    - [timesfm25_clip/mint_shrink, timesfm25_clip/none]
+    - [moirai2_small_clip/mint_shrink, moirai2_small_clip/none]
+  mcb:
+    models: [ets_clip, chronos2_in_context_clip, timesfm3_in_context_clip, timesfm25_clip,
+             moirai2_small_clip]
+    methods: [none, mint_shrink]
