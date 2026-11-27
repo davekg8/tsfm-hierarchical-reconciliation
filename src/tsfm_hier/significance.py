@@ -77,7 +77,7 @@ def load_losses(cfg: dict, data_dir: str = "data", out_dir: str = "results", met
             if not f.exists():
                 raise FileNotFoundError(f"{f} missing: run scripts/run_experiment.py first")
             base, used, _ = load_base(f)
-            bases.append(prepare_base(base, used, cfg))
+            bases.append(prepare_base(base, used, cfg, model))
         for method in methods:
             a = np.empty((len(cutoffs), len(ids), h))
             q = np.empty_like(a)

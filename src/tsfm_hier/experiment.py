@@ -102,16 +102,22 @@ def load_base(path: Path) -> tuple[BaseForecast, str, float]:
     return base, str(z["resid_source"]), float(z["seconds"])
 
 
-def prepare_base(base: BaseForecast, used: str, cfg: dict) -> BaseForecast:
+def prepare_base(
+    base: BaseForecast, used: str, cfg: dict, model: str | None = None
+) -> BaseForecast:
     """Apply ``residuals.fitted_window`` (last k fitted residuals only) to a cached forecast,
-    then ``point_override`` (see `repoint`)."""
+    then ``point_override`` (see `repoint`).
+
+    ``point_override.models`` (optional) limits the override to the models listed, e.g.
+    mean_tail for the models whose quantile grid stops at 0.1-0.9 and mean for the others.
+    Without it the override applies to every model that has quantiles."""
     k = residual_config(cfg).get("fitted_window")
     if k and used == "fitted" and base.resid.shape[1] > k:
         base = BaseForecast(
             base.mean, base.resid[:, -k:], base.quantiles, base.levels, base.resid_quantiles
         )
     po = cfg.get("point_override")
-    if po:
+    if po and (po.get("models") is None or model in po["models"]):
         base = repoint(base, po["to"], po.get("from", "mean"))
     return base
 
@@ -294,7 +300,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
                 )
                 secs = time.perf_counter() - t0
                 save_base(cache, base, used, secs)
-            base = prepare_base(base, used, cfg)
+            base = prepare_base(base, used, cfg, model)
             print(
                 f"[{model}] origin {k} ({dates[cutoff].date()}): {secs:.1f}s, "
                 f"residuals {used} {base.resid.shape}"

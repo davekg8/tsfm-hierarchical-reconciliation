@@ -280,3 +280,37 @@ def test_repoint_shifts_backtest_residuals():
     np.testing.assert_allclose(new.mean, point_from_quantiles(q, lv, "mean_tail"))
     np.testing.assert_allclose(new.resid, y - point_from_quantiles(rq, lv, "mean_tail"))
     assert repoint(BaseForecast(old.mean, old.resid), "mean_tail").mean is old.mean
+
+
+def test_point_override_limited_to_listed_models():
+    """point_override.models: only the listed models are repointed (mean_tail for the 0.1-0.9
+    grids), the others keep their cached mean (configs/tourism_mean_tail.yaml)."""
+    from tsfm_hier.experiment import prepare_base
+    from tsfm_hier.forecasters import BaseForecast, point_from_quantiles
+
+    lv = np.arange(1, 10) / 10
+    q = np.sort(np.random.default_rng(0).exponential(size=(3, 9, 4)), axis=1)
+    base = BaseForecast(point_from_quantiles(q, lv, "mean"), np.zeros((3, 5)), q, lv)
+    cfg = {"point_override": {"from": "mean", "to": "mean_tail", "models": ["a"]}}
+    np.testing.assert_allclose(
+        prepare_base(base, "backtest", cfg, "a").mean, point_from_quantiles(q, lv, "mean_tail")
+    )
+    assert prepare_base(base, "backtest", cfg, "b").mean is base.mean
+    del cfg["point_override"]["models"]
+    np.testing.assert_allclose(
+        prepare_base(base, "backtest", cfg, "b").mean, point_from_quantiles(q, lv, "mean_tail")
+    )
+
+
+def test_tourism_mean_configs_use_registered_models():
+    import yaml
+
+    from tsfm_hier.forecasters import FORECASTERS
+
+    for name in ("tourism_mean", "tourism_mean_tail"):
+        cfg = yaml.safe_load(open(f"configs/{name}.yaml", encoding="utf-8"))
+        assert all(m in FORECASTERS for m in cfg["models"])
+        for a, b in cfg["significance"]["pairs"]:
+            assert a.split("/")[0] in cfg["models"] and b.split("/")[0] in cfg["models"]
+    tail = yaml.safe_load(open("configs/tourism_mean_tail.yaml", encoding="utf-8"))
+    assert set(tail["point_override"]["models"]) <= set(tail["models"])

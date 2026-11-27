@@ -6,13 +6,13 @@ entrée suit le même plan : **ce qui s'est passé**, **la cause**, **ce que ça
 
 Les chiffres viennent du rapport TourismLarge (`docs/results/tourism_large/README.md`), de
 l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des configs. État au
-27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport ; entrées 20 et 21 : correction de la queue et diagnostic de MinT, section 1 undecies).
+27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport ; entrées 20 et 21 : correction de la queue et diagnostic de MinT, section 1 undecies ; entrée 22 : Tourism refait en moyenne, section 1 duodecies).
 
 ## Sommaire
 
 | # | Entrée | Type | Statut |
 |---|---|---|---|
-| 1 | Médiane contre moyenne sur TourismLarge | Piège de méthode | Compris, corrigé pour M5, Tourism encore en médiane |
+| 1 | Médiane contre moyenne sur TourismLarge | Piège de méthode | Compris, corrigé pour M5 ; Tourism à refaire, voir 22 |
 | 2 | Médiane contre moyenne sur M5 | Piège de méthode | Refait en moyenne (`m5_mean.yaml`, 27/11), voir 16 |
 | 3 | Pic de décembre 2013 | Piège de données | Corrigé (nettoyage pour tous les modèles) |
 | 4 | Nettoyage appliqué à un seul camp | Comparaison inéquitable | Corrigé (PR #10) |
@@ -31,6 +31,10 @@ l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des conf
 | 17 | MinT à rang faible déraille sur 2 fenêtres (M5) | Résultat négatif | Constaté, cause non vérifiée |
 | 18 | MinT n'apporte rien sur M5 une fois le biais corrigé | Résultat négatif | À écrire tel quel |
 | 19 | Prévisions M5 trop lourdes pour le connecteur Drive | Infrastructure | Contourné (CSV seulement) |
+| 20 | Run Colab lancé depuis la version main du notebook | Infrastructure | Contourné (lien de la branche) |
+| 21 | Correction de la queue appliquée deux fois dans le diagnostic de MinT | Code | Corrigé |
+| 22 | TourismLarge resté en médiane alors que M5 est passé à la moyenne | Piège de méthode | Run préparé (`tourism_mean.yaml`), à lancer |
+| 23 | Tests appariés qui comptaient les séries comme indépendantes | Test mal calibré | Corrigé (bootstrap par sous-arbres, section 1 terdecies) |
 
 ---
 
@@ -409,6 +413,34 @@ correction quand la config a un `point_override`.
 **La leçon.** Une transformation qui modifie les résidus doit être idempotente, ou le code doit
 savoir si elle a déjà été faite.
 
+## 22. TourismLarge resté en médiane alors que M5 est passé à la moyenne
+
+**Ce qui s'est passé.** Le piège de la médiane a été vu trois fois : sur Tourism le 25/11
+(entrée 1, somme des médianes du bas 12-17 % sous le total, vérifié sur Chronos-Bolt seulement),
+sur M5 le 26/11 (entrée 2, 71 % de médianes nulles au bas, somme du bas à 69 % des ventes,
+Bottom-Up à 2,21 de RMSSE sur le Total), puis à nouveau sur Tourism avec la reproduction du papier
+Chronos-2 (entrée 12 : en moyenne, l'incohérence de Chronos-2 tombe au niveau d'ETS). M5 a été
+refait en moyenne (PR #20), puis avec la queue corrigée pour les grilles 0,1-0,9 (PR #24). Mais
+toutes les campagnes principales de Tourism (12 origines, TSFM-zoo, gain de la réconciliation,
+groupes de Chronos-2) étaient restées en médiane. Le 27/11, au moment de préparer le preprint, on
+s'est aperçu que les deux jeux ne suivaient pas la même règle.
+
+**La cause.** La correction a été faite là où le piège faisait le plus mal (M5), sous forme de
+nouveaux modèles `*_mean`, sans repasser sur les configs déjà tournées. Le passage à la moyenne
+était noté comme « à faire » (entrée 1, « Ce qui reste ouvert ») mais aucun run ne l'imposait.
+Et les caches médiane de Tourism ne gardaient pas les quantiles (ajoutés par la PR #20, après
+ces runs) : impossible de recalculer la moyenne sans relancer les modèles.
+
+**Ce que ça a coûté.** Les verdicts de Tourism sur l'incohérence (H1), le coût de Bottom-Up et
+le coût en MASE de MinT pour les TSFM (+3 %) ne sont pas comparables à ceux de M5, et sont
+probablement exagérés. Un run GPU de plus (`configs/tourism_mean.yaml`, ~1 h 50 sur T4, 7 modèles
+× 12 origines), plus `configs/tourism_mean_tail.yaml` depuis le cache (rapport, section 1
+duodecies).
+
+**La leçon.** Quand une règle de méthode change, refaire la liste de **tous** les runs qui en
+dépendent, pas seulement celui où le problème a été vu, et la fixer en un seul endroit. Garder
+les sorties brutes (quantiles) dès le premier run : elles auraient évité le recalcul.
+
 ## 23. Tests appariés qui comptaient les séries comme indépendantes
 
 **Ce qui s'est passé.** Depuis la section 1 quinquies, les tests « entre séries » (Wilcoxon,
@@ -438,7 +470,7 @@ pertes par série et par fenêtre, pour pouvoir refaire les tests sans les prév
 ## Ce qui reste ouvert
 
 - MinT à rang faible sur M5 : tester un λ minimal ou plus de résidus de backtest (entrée 17).
-- Refaire les campagnes TourismLarge principales en moyenne, pour des verdicts H1 et H2 qui ne
-  dépendent pas de la médiane.
+- Lancer `configs/tourism_mean.yaml` puis `tourism_mean_tail.yaml` (entrée 22) et réécrire les
+  verdicts H1 et H2 de Tourism en moyenne.
 - Tester H4 maintenant que les quantiles sont gardés.
 - Trancher la cause du profil 2014-2016 (historique court ou fuite).
