@@ -33,7 +33,7 @@ l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des conf
 | 19 | Prévisions M5 trop lourdes pour le connecteur Drive | Infrastructure | Contourné (CSV seulement) |
 | 20 | Run Colab lancé depuis la version main du notebook | Infrastructure | Contourné (lien de la branche) |
 | 21 | Correction de la queue appliquée deux fois dans le diagnostic de MinT | Code | Corrigé |
-| 22 | TourismLarge resté en médiane alors que M5 est passé à la moyenne | Piège de méthode | Run préparé (`tourism_mean.yaml`), à lancer |
+| 22 | TourismLarge resté en médiane alors que M5 est passé à la moyenne | Piège de méthode | Refait (27/11) : H1 et H2 s'inversent en partie, section 1 quaterdecies |
 | 23 | Tests appariés qui comptaient les séries comme indépendantes | Test mal calibré | Corrigé (bootstrap par sous-arbres, section 1 terdecies) |
 
 ---
@@ -437,6 +437,14 @@ probablement exagérés. Un run GPU de plus (`configs/tourism_mean.yaml`, ~1 h 5
 × 12 origines), plus `configs/tourism_mean_tail.yaml` depuis le cache (rapport, section 1
 duodecies).
 
+**Ce que le run a montré (27/11, section 1 quaterdecies).** Le changement n'était pas cosmétique :
+en moyenne, les TSFM deviennent plus cohérents qu'ETS (4,9-7,8 % contre 9,5 %, au lieu de
+12,5-14,9 %), Bottom-Up ne coûte plus rien à Chronos-2 et TimesFM 3, MinT ne leur apporte presque
+plus rien (RMSSE −0,1 à −0,8 %, moins que pour ETS) et son coût en MASE tombe de +3 % à +0,4-1,6 %.
+L'avance de Chronos-2 in-context sur ETS passe de −5,5 % de MASE à −2,2 %, mais devient aussi
+−2,9 % de RMSSE, significative dans le temps. Plusieurs phrases de l'« En bref » écrites en médiane
+étaient donc fausses dans leur sens, pas seulement dans leur ampleur.
+
 **La leçon.** Quand une règle de méthode change, refaire la liste de **tous** les runs qui en
 dépendent, pas seulement celui où le problème a été vu, et la fixer en un seul endroit. Garder
 les sorties brutes (quantiles) dès le premier run : elles auraient évité le recalcul.
@@ -470,7 +478,6 @@ pertes par série et par fenêtre, pour pouvoir refaire les tests sans les prév
 ## Ce qui reste ouvert
 
 - MinT à rang faible sur M5 : tester un λ minimal ou plus de résidus de backtest (entrée 17).
-- Lancer `configs/tourism_mean.yaml` puis `tourism_mean_tail.yaml` (entrée 22) et réécrire les
-  verdicts H1 et H2 de Tourism en moyenne.
+- Refaire les tests par sous-arbres (section 1 terdecies) sur le run Tourism en moyenne.
 - Tester H4 maintenant que les quantiles sont gardés.
 - Trancher la cause du profil 2014-2016 (historique court ou fuite).
