@@ -1431,6 +1431,14 @@ in-context est le plus cohérent (4,9 %). Au niveau du Total, l'écart passe de 
 (sections 2 et 1 sexies) était un artefact de la médiane** ; il s'inverse. Sur M5, ETS restait
 le moins incohérent : la conclusion dépend du jeu de données.
 
+![Incohérence par année, moyenne](figures/tourism_mean/09_incoherence_par_annee.png)
+
+Par année (ajout du 27/11 au soir, `scripts/plot_incoherence_by_year.py`) : Chronos-2
+in-context est le moins incohérent chaque année (4,1 à 6,4 %). Les TSFM varient peu d'une année
+à l'autre (écart-type 0,4 à 1,0 point) ; ETS varie davantage (4,9 points), surtout à cause de
+2005 (24,9 %), l'année au plus court historique (84 mois). Toutes les courbes remontent en
+2015-2016.
+
 ### 2. Bottom-Up ne coûte plus rien à Chronos-2 et TimesFM 3
 
 ![Impact de Bottom-Up sur le Total](figures/tourism_mean/02_impact_bu_total_rmsse.png)

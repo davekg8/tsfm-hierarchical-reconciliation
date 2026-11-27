@@ -173,8 +173,10 @@ expliquent.
     TimesFM 3). La réponse à H1 dépend donc du jeu de données.
   - **Stabilité dans le temps (Tourism)** : l'incohérence des TSFM varie peu d'une année à
     l'autre (écart-type 0,4-1,0 point), celle d'ETS beaucoup plus (4,9 points), surtout à
-    cause de 2016 (24,9 %, contre 6,9-9,7 % les autres années). Hors 2016, ETS reste plus
-    variable mais l'écart se réduit. Sur M5, ce constat ne se retrouve pas.
+    cause de 2005, l'année au plus court historique (24,9 %, contre 6,9-9,7 % les autres
+    années). Hors 2005, ETS reste plus variable mais l'écart se réduit. Toutes les courbes
+    remontent en 2015-2016, Chronos-2 in-context restant le plus bas chaque année (figure
+    `tourism_moyenne/09_incoherence_par_annee.png`). Sur M5, ce constat ne se retrouve pas.
   - L'in-context aide un peu sans rendre cohérent : Chronos-2 4,9 % en in-context contre 6,6 %
     série par série (Tourism), 6,0 % contre 6,4 % (M5) ; TimesFM 3 6,6 % contre 7,5 %.
 - **5.3 Gain de la réconciliation, modèle par modèle (H2, H3)** / *Reconciliation gain per
@@ -277,7 +279,8 @@ anciennes figures Tourism en médiane (`01` à `10`) ne servent plus qu'à la se
 | F3 | `m5_moyenne/03_wrmsse_base.png` | 5.1 | WRMSSE de base, M5 | non |
 | F4 | `m5_moyenne/01_impact_bu_total_mediane_moyenne.png` | 6.1 | Impact de BU sur le Total, médiane contre moyenne, M5 | non |
 | F5 | `m5_moyenne/02_incoherence_total_mediane_moyenne.png` | 5.2 / 6.1 | Incohérence, médiane contre moyenne, M5 | non |
-| F6 | `tourism_moyenne/01_incoherence_mediane_moyenne.png` | 5.2 / 6.1 | Incohérence, médiane contre moyenne, Tourism | moyenne ; version par année (`10_incoherence_par_annee.png`) à régénérer |
+| F6 | `tourism_moyenne/09_incoherence_par_annee.png` | 5.2 | Incohérence des bases par année, Tourism | moyenne (remplace `10_incoherence_par_annee.png`) |
+| F6b | `tourism_moyenne/01_incoherence_mediane_moyenne.png` | 5.2 / 6.1 | Incohérence, médiane contre moyenne, Tourism | moyenne |
 | F7 | `m5_moyenne/08_incoherence_par_fenetre.png` | 5.2 | Incohérence des bases par fenêtre, M5 | non |
 | F8 | `tourism_moyenne/03_impact_mint_rmsse.png` + `04_impact_mint_mase.png` | 5.3 | Impact de MinT par modèle, Tourism | moyenne (remplace `06`, `07`) |
 | F9 | `dependance/tourism_moyenne_06_impact_mint_rmsse.png` | 5.3 | Impact de MinT par modèle, intervalles selon le rééchantillonnage | moyenne (remplace le boxplot `08`) |
@@ -368,8 +371,8 @@ En annexe seulement : `09_impact_mint_mase_boxplot.png`, `incoherence_par_niveau
 ## 9. Étapes de rédaction proposées
 
 1. Valider ce plan avec David, puis avec Mme Malek (mail avec le résumé d'une page).
-2. ~~Intégrer [RUN-MOYENNE] et [TESTS-DÉPENDANCE]~~ (fait le 27/11) ; régénérer
-   l'incohérence par année en moyenne (F6).
+2. ~~Intégrer [RUN-MOYENNE] et [TESTS-DÉPENDANCE], régénérer les figures en moyenne~~
+   (fait le 27/11).
 3. Rédiger Résultats puis Discussion ; Introduction et abstract en dernier.
 4. Recherche bibliographique datée juste avant la soumission (related_work §7).
 5. Choix du dépôt : arXiv (stat.ML / cs.LG) ; revue visée à discuter avec Mme Malek
