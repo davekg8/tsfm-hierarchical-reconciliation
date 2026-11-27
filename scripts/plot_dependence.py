@@ -3,6 +3,9 @@
     python scripts/plot_dependence.py --csv results/TourismLarge/dependence/bootstrap.csv \
         --out docs/results/tourism_large/figures/dependence --dataset tourism
 
+``--dataset tourism_mean`` : TourismLarge en moyenne (configs/tourism_mean_tail.yaml), avec en
+plus l'écart avec ETS quand MinT est appliqué des deux côtés.
+
 Une image par comparaison x métrique : une ligne par modèle, l'écart relatif observé (point et
 chiffre) et ses trois intervalles à 95 % : séries tirées une à une, sous-arbres géographiques
 tirés en bloc, sous-arbres et motifs (ou rayons) tirés en bloc. Titre descriptif, sans
@@ -28,6 +31,10 @@ NAMES = {
     "timesfm25_mean": "TimesFM 2.5",
     "moirai2_small_clip": "Moirai 2",
     "moirai2_small_mean": "Moirai 2",
+    "chronos2_in_context_clip_mean": "Chronos-2 in-context",
+    "timesfm3_in_context_clip_mean": "TimesFM 3 in-context",
+    "timesfm25_clip_mean": "TimesFM 2.5",
+    "moirai2_small_clip_mean": "Moirai 2",
 }
 METRIC = {"mase": "MASE", "rmsse": "RMSSE", "wrmsse": "WRMSSE"}
 METHOD = {"mint_shrink": "MinT", "wls_struct": "WLS-struct", "none": "base"}
@@ -157,7 +164,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--csv", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--dataset", choices=["tourism", "m5"], required=True)
+    p.add_argument("--dataset", choices=["tourism", "tourism_mean", "m5"], required=True)
     p.add_argument("--level", default="Overall")
     args = p.parse_args()
     df = pd.read_csv(args.csv)
@@ -175,6 +182,17 @@ def main() -> None:
             "timesfm3_in_context_clip",
             "timesfm25_clip",
             "moirai2_small_clip",
+        ]
+        methods = ["mint_shrink"]
+    elif args.dataset == "tourism_mean":
+        ref, prod, metrics = "ets_clip", "motifs", ["mase", "rmsse"]
+        note = "TourismLarge, 555 séries, 2005-2016, prévision = moyenne des quantiles."
+        models = [
+            "ets_clip",
+            "chronos2_in_context_clip_mean",
+            "timesfm3_in_context_clip_mean",
+            "timesfm25_clip_mean",
+            "moirai2_small_clip_mean",
         ]
         methods = ["mint_shrink"]
     else:
@@ -208,6 +226,25 @@ def main() -> None:
                 note,
             )
             k += 1
+    if args.dataset == "tourism_mean":  # MinT des deux côtés
+        for metric in metrics:
+            d = df[
+                (df["metric"] == metric)
+                & (df["mb"] == ref)
+                & (df["meth_a"] == "mint_shrink")
+                & (df["meth_b"] == "mint_shrink")
+            ].rename(columns={"ma": "model"})
+            if len(d):
+                plot(
+                    d,
+                    models[1:],
+                    f"Écart de {METRIC[metric]} avec ETS + MinT, par modèle",
+                    f"Les deux prévisions réconciliées par MinT{lvl}",
+                    out / f"{k:02d}_ecart_ets_mint_{metric}.png",
+                    prod,
+                    note,
+                )
+                k += 1
     for method in methods:
         for metric in metrics:
             d = df[

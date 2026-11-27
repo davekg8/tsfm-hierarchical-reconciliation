@@ -6,7 +6,8 @@ entrée suit le même plan : **ce qui s'est passé**, **la cause**, **ce que ça
 
 Les chiffres viennent du rapport TourismLarge (`docs/results/tourism_large/README.md`), de
 l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des configs. État au
-27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport ; entrées 20 et 21 : correction de la queue et diagnostic de MinT, section 1 undecies ; entrée 22 : Tourism refait en moyenne, section 1 duodecies).
+27/11/2026 (entrées 16 à 19 : run M5 en moyenne, section 1 decies du rapport ; entrées 20 et 21 : correction de la queue et diagnostic de MinT, section 1 undecies ; entrée 22 : Tourism refait en moyenne, section 1 duodecies ; entrée 24 : tests par sous-arbres
+refaits en moyenne, section 1 quindecies).
 
 ## Sommaire
 
@@ -35,6 +36,7 @@ l'analyse M5 (`docs/results/m5_median_pitfall.md`), des PR #1 à #21 et des conf
 | 21 | Correction de la queue appliquée deux fois dans le diagnostic de MinT | Code | Corrigé |
 | 22 | TourismLarge resté en médiane alors que M5 est passé à la moyenne | Piège de méthode | Refait (27/11) : H1 et H2 s'inversent en partie, section 1 quaterdecies |
 | 23 | Tests appariés qui comptaient les séries comme indépendantes | Test mal calibré | Corrigé (bootstrap par sous-arbres, section 1 terdecies) |
+| 24 | Le « résultat le plus solide » dépendait de la règle de prévision ponctuelle | Résultat fragile | Refait en moyenne (section 1 quindecies) : la robustesse passe du MASE au RMSSE |
 
 ---
 
@@ -473,11 +475,32 @@ départ des tests dont les unités sont indépendantes (périodes de test en blo
 et garder les tests par série pour la description. Et écrire en fin de run un petit fichier des
 pertes par série et par fenêtre, pour pouvoir refaire les tests sans les prévisions.
 
+## 24. Le « résultat le plus solide » dépendait de la règle de prévision ponctuelle
+
+**Ce qui s'est passé.** La section 1 terdecies (runs médiane) présentait « Chronos-2 in-context
+bat ETS en MASE sur Tourism » comme le résultat le plus solide du projet : significatif dans le
+temps et en tirant États et motifs en bloc (p = 0,008). Refait sur les prévisions en moyenne
+(section 1 quindecies), l'écart tombe de −5,4 % à −2,2 % et ne tient plus en croisé après Holm
+(p = 0,13 ; p brute 0,006). À l'inverse, l'écart de RMSSE, nul en médiane (−1,0 %, p = 1),
+devient −2,9 % et tient sous tous les schémas (p < 0,001 en croisé).
+
+**La cause.** La médiane minimise l'erreur absolue, la moyenne l'erreur quadratique. Prendre la
+médiane avantageait les TSFM en MASE (ETS donne une moyenne) et les pénalisait en RMSSE. Une
+partie de l'avance « robuste » mesurait donc la règle de prévision ponctuelle, pas le modèle.
+
+**Ce que ça a coûté.** La phrase phare de la section 1 terdecies et de l'« En bref » est à
+réécrire ; le plan du preprint (section Résultats) aussi. Peu de calcul : 60 fichiers de cache
+récupérés sur Drive, 25 s de CPU, grâce aux quantiles gardés dans le cache (entrée 22).
+
+**La leçon.** Une conclusion « robuste » ne l'est que pour le protocole qui l'a produite :
+la robustesse statistique (dépendance, Holm, blocs) ne protège pas d'un choix de méthode en
+amont. Fixer la règle de prévision ponctuelle **avant** les tests, la choisir alignée sur la
+métrique principale, et rapporter les deux métriques côte à côte.
+
 ---
 
 ## Ce qui reste ouvert
 
 - MinT à rang faible sur M5 : tester un λ minimal ou plus de résidus de backtest (entrée 17).
-- Refaire les tests par sous-arbres (section 1 terdecies) sur le run Tourism en moyenne.
 - Tester H4 maintenant que les quantiles sont gardés.
 - Trancher la cause du profil 2014-2016 (historique court ou fuite).
