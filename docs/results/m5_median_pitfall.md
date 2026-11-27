@@ -1,5 +1,8 @@
 # M5 : le piège de la médiane (run `m5_subset.yaml`, 26/11/2026)
 
+> **Mise à jour 27/11.** Le run en moyenne est analysé dans la section 1 decies de
+> [`tourism_large/README.md`](tourism_large/README.md).
+>
 > **Statut.** Ce run n'est **pas** le résultat M5 principal. Les modèles de fondation y sont
 > réduits à leur médiane (q0.5). Sur des ventes intermittentes, ce choix fausse Bottom-Up,
 > l'incohérence et le gain de MinT. Ce document explique le mécanisme et ce qu'il change. Le run
