@@ -2,8 +2,8 @@
 
 Brouillon du 27/11/2026, rédigé à partir du code (`src/tsfm_hier/`), des configs et du rapport
 [`docs/results/tourism_large/README.md`](../results/tourism_large/README.md). Ces deux sections
-ne devraient plus changer, sauf aux emplacements **[À COMPLÉTER : …]** (run TourismLarge en
-moyenne, tests tenant compte de la dépendance entre séries). Les numéros de section suivent le
+ne devraient plus changer (les emplacements réservés au run TourismLarge en moyenne et aux
+tests tenant compte de la dépendance entre séries ont été remplis le 27/11 au soir). Les numéros de section suivent le
 [plan](plan.md). Une version anglaise sera faite au moment de la rédaction finale.
 
 ---
@@ -107,9 +107,11 @@ tirée de trois façons (`forecasters.point_from_quantiles`) :
   (1 − p_K)(Q(p_K) + β). À gauche, l'image miroir, bornée à 0 pour des ventes.
 
 **Règle retenue.** Moyenne pour Chronos-2 et TimesFM 3 ; moyenne + queue pour TimesFM 2.5,
-Moirai 2 et Chronos-Bolt sur M5. ETS et Croston donnent directement une moyenne.
-**[À COMPLÉTER : RUN-MOYENNE]** préciser la règle appliquée à TourismLarge (moyenne seule ou
-avec queue selon le contrôle ci-dessous) et retirer la mention des runs en médiane.
+Moirai 2 et Chronos-Bolt, **sur les deux jeux**. ETS et Croston donnent directement une
+moyenne. Sur TourismLarge, la queue n'est pas nécessaire (elle baisse l'incohérence mais coûte
+1 à 2 % de MASE aux trois modèles concernés, sans gain de RMSSE) ; elle est gardée pour
+appliquer une seule règle aux deux jeux. Les runs en médiane ne servent qu'à l'analyse du
+piège (section 6.1).
 
 #### Pourquoi la moyenne et pas la médiane : historique du changement
 
@@ -158,9 +160,11 @@ tronquée).
 
 **Conséquence pour TourismLarge.** Les campagnes principales sur TourismLarge (12 origines,
 zoo de modèles) ont tourné en médiane, M5 en moyenne. Pour que les deux jeux suivent la même
-règle, elles sont refaites en moyenne depuis les mêmes modèles. Un contrôle sur Chronos-2
-indique déjà que l'incohérence passe de ~15 % à 6-7 % (au niveau d'ETS, ~8 %).
-**[À COMPLÉTER : RUN-MOYENNE]** résultats et date du run.
+règle, elles ont été refaites en moyenne avec les mêmes modèles (run du 27/11/2026 sur GPU T4,
+89 min de calcul, `tourism_mean.yaml`, puis `tourism_mean_tail.yaml` depuis le cache).
+L'incohérence moyenne des 7 niveaux agrégés passe de 12,5-14,9 % à 4,9-7,8 % pour les TSFM
+(ETS : 9,5 %), le coût de Bottom-Up sur le Total de +47-69 % à +8-34 % de RMSSE, et l'apport
+de MinT aux TSFM de −1 à −2 % à −0,1 à −0,8 % de RMSSE.
 
 ### 3.5 Résidus des modèles zero-shot : backtest à un pas
 
@@ -241,10 +245,28 @@ Comparaisons appariées (même série, même origine) entre deux couples modèle
   moyens par série ;
 - **multiplicité** : correction de Holm sur chaque famille de tests.
 
-Les tests entre séries traitent les séries comme indépendantes, alors qu'elles se recouvrent
-dans la hiérarchie (un nœud agrégé contient ses enfants) : ils surestiment la significativité.
-**[À COMPLÉTER : TESTS-DÉPENDANCE]** décrire le bootstrap par sous-arbre (rééchantillonnage
-de sous-arbres entiers plutôt que de séries) et ce qu'il change aux conclusions.
+Les tests entre séries ci-dessus traitent les séries comme indépendantes, alors qu'elles se
+recouvrent dans la hiérarchie (un nœud agrégé contient ses enfants) et partagent leurs chocs
+le long des deux dimensions d'une hiérarchie groupée : ils surestiment la significativité. Le
+DM par blocs n'est pas concerné (il moyenne toutes les séries à chaque date). Les tests
+principaux du preprint sont donc :
+
+- **bootstrap par sous-arbres** : chaque série reçoit l'étiquette de son sous-arbre
+  géographique (l'État sur Tourism, le magasin sur M5 ; « Total » ou l'État pour les séries
+  au-dessus) ; on tire des sous-arbres entiers avec remise (8 grappes sur Tourism, 14 sur
+  M5), et les périodes de test en blocs entiers ;
+- **bootstrap croisé** (Owen, 2007) : sous-arbres et motifs (rayons) tirés indépendamment, une
+  série entrant avec le produit des deux multiplicités ; il autorise des chocs communs le long
+  des deux dimensions et sert de borne prudente ;
+- **MCB** avec comme unités les seules séries du bas (qui ne sont pas des sommes les unes des
+  autres) ou les périodes de test.
+
+La statistique est l'écart relatif des métriques moyennes (ou des WRMSSE), 5 000 tirages,
+p-valeur bilatérale, Holm par métrique et par schéma (`src/tsfm_hier/dependence.py`).
+Effet sur les conclusions : sur Tourism, l'avance des deux TSFM in-context sur ETS tient en
+croisé (en RMSSE pour Chronos-2, dans les deux métriques pour TimesFM 3), l'apport de MinT
+ne tient pour aucun modèle ; sur M5, l'avance des TSFM en WRMSSE ne tient que par
+sous-arbres, et seulement pour 3 modèles sur 4.
 
 ---
 
@@ -276,8 +298,9 @@ de 2005 à 2016 est une fenêtre de test, sans chevauchement. L'historique va de
 2005) à 216 mois (test 2016). Pour chaque origine, prévisions, résidus de backtest (36) et
 échelles des métriques sont recalculés sur le seul passé de cette origine. Configs :
 `tourism_12origins.yaml` (naïf, ETS, Chronos-Bolt, Chronos-2) et `tourism_tsfm_zoo.yaml`
-(TimesFM 2.5, TimesFM 3, Moirai 2, Top-Down). **[À COMPLÉTER : RUN-MOYENNE]** nom de la
-config en moyenne.
+(TimesFM 2.5, TimesFM 3, Moirai 2, Top-Down) pour les runs en médiane ;
+`tourism_mean.yaml` et `tourism_mean_tail.yaml` (règle finale, même protocole, les 7 TSFM
+nettoyés) pour les résultats du preprint.
 
 ### 4.2 M5 (sous-échantillon)
 

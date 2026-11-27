@@ -28,6 +28,12 @@ identique, au chiffre près, à la campagne in-context (même cache).
 
 ## En bref
 
+- **Tests par sous-arbres refaits en moyenne (section 1 quindecies, 27/11).** Sur Tourism en
+  moyenne, le résultat robuste devient **Chronos-2 in-context > ETS en RMSSE** (−2,9 %, p < 0,001
+  en tirant États et motifs en bloc) ; son avance en MASE (−2,2 %) ne tient plus en croisé après
+  Holm (p brute 0,006). **TimesFM 3 in-context bat ETS en croisé dans les deux métriques**, et
+  Chronos-2 + MinT bat ETS + MinT en croisé dans les deux. TimesFM 2.5 et Moirai 2 : rien
+  d'établi. **MinT n'a plus aucun effet établi sur les TSFM.**
 - **TourismLarge en moyenne (section 1 quaterdecies, 27/11).** Avec la moyenne des quantiles
   au lieu de la médiane, **les modèles de fondation deviennent plus cohérents qu'ETS** (4,9-7,8 %
   contre 9,5 %, au lieu de 12,5-14,9 %), **Bottom-Up ne coûte plus rien** à Chronos-2 et
@@ -1425,6 +1431,14 @@ in-context est le plus cohérent (4,9 %). Au niveau du Total, l'écart passe de 
 (sections 2 et 1 sexies) était un artefact de la médiane** ; il s'inverse. Sur M5, ETS restait
 le moins incohérent : la conclusion dépend du jeu de données.
 
+![Incohérence par année, moyenne](figures/tourism_mean/09_incoherence_par_annee.png)
+
+Par année (ajout du 27/11 au soir, `scripts/plot_incoherence_by_year.py`) : Chronos-2
+in-context est le moins incohérent chaque année (4,1 à 6,4 %). Les TSFM varient peu d'une année
+à l'autre (écart-type 0,4 à 1,0 point) ; ETS varie davantage (4,9 points), surtout à cause de
+2005 (24,9 %), l'année au plus court historique (84 mois). Toutes les courbes remontent en
+2015-2016.
+
 ### 2. Bottom-Up ne coûte plus rien à Chronos-2 et TimesFM 3
 
 ![Impact de Bottom-Up sur le Total](figures/tourism_mean/02_impact_bu_total_rmsse.png)
@@ -1517,8 +1531,99 @@ jeux, et le choix est discuté comme une limite.
 3. **Précision** : Chronos-2 in-context reste devant ETS dans le temps, et désormais aussi en
    RMSSE ; l'avance est plus petite (2-3 %) mais plus régulière.
 4. Les sections 1 sexies à 1 nonies restent comme résultats « médiane » ; ce sont les chiffres
-   ci-dessus qui vont dans le preprint. Les tests par sous-arbres (section 1 terdecies) n'ont pas
-   encore été refaits en moyenne (il faut le cache du run, sur Drive).
+   ci-dessus qui vont dans le preprint. Les tests par sous-arbres sont refaits en moyenne dans
+   la section 1 quindecies.
+
+## 1 quindecies. Tests par sous-arbres refaits en moyenne (Tourism, 12 origines)
+
+**Question.** La section 1 terdecies a vérifié, sur les runs **médiane**, quelles conclusions
+tiennent quand on tire des sous-arbres entiers au lieu de séries une à une. Le run Tourism en
+moyenne (section 1 quaterdecies) a changé plusieurs conclusions : lesquelles tiennent face à la
+dépendance entre séries ?
+
+**Méthode.** Exactement celle de la section 1 terdecies (`scripts/dependence_tests.py`, bloc
+`dependence:` ajouté à [`configs/tourism_mean_tail.yaml`](../../../configs/tourism_mean_tail.yaml)) :
+bootstrap séries une à une, par États en bloc, et États x motifs croisés, 5 000 tirages, années de
+test toujours tirées en bloc, Holm sur 28 tests par métrique et par schéma (14 comparaisons x
+{toutes séries, bas}). Règle finale de prévision ponctuelle : moyenne des quantiles, queue
+exponentielle pour TimesFM 2.5 et Moirai 2. Prévisions relues depuis le cache Drive (60 fichiers,
+calcul CPU de 25 s) ; les écarts retrouvent ceux de la section 1 quaterdecies (Chronos-2
+in-context −2,24 % de MASE et −2,94 % de RMSSE contre ETS). Comparaison ajoutée : TimesFM 3 contre
+Chronos-2 in-context. Données : [`data/dependence/tourism_mean/`](data/dependence/tourism_mean/),
+figures : [`figures/dependence/tourism_mean/`](figures/dependence/tourism_mean/)
+(`scripts/plot_dependence.py --dataset tourism_mean`).
+
+### Résultats (p-valeurs ajustées par Holm ; « bas » = Région x Motif, 304 séries)
+
+| Comparaison | Métrique | Écart | Une à une | Sous-arbres | Croisé | Croisé, bas | Médiane : croisé |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Chronos-2 in-context contre ETS | MASE | −2,2 % | < 0,001 | < 0,001 | 0,13 | 1 | **0,008** |
+| Chronos-2 in-context contre ETS | RMSSE | −2,9 % | < 0,001 | < 0,001 | **< 0,001** | **0,029** | 1 |
+| TimesFM 3 in-context contre ETS | MASE | −3,2 % | < 0,001 | < 0,001 | **0,011** | **0,011** | **0,022** |
+| TimesFM 3 in-context contre ETS | RMSSE | −2,4 % | < 0,001 | < 0,001 | **0,029** | 0,070 | – |
+| TimesFM 2.5 contre ETS | MASE | −1,3 % | 0,014 | 0,16 | 1 | 1 | 0,16 |
+| Moirai 2 contre ETS | MASE | −1,5 % | 0,013 | 0,077 | 1 | 0,50 | 0,23 |
+| TimesFM 2.5 / Moirai 2 contre ETS | RMSSE | −0,9 / −1,2 % | 0,09 / 0,07 | 0,85 / 0,29 | 1 / 1 | 1 / 1 | – |
+| Chronos-2 + MinT contre ETS + MinT | MASE | −1,8 % | < 0,001 | < 0,001 | **0,011** | 0,16 | – |
+| Chronos-2 + MinT contre ETS + MinT | RMSSE | −2,0 % | < 0,001 | < 0,001 | **< 0,001** | **< 0,001** | 0,34 |
+| TimesFM 3 + MinT contre ETS + MinT | MASE / RMSSE | −2,0 / −1,5 % | < 0,001 / 0,007 | < 0,001 / 0,054 | 0,34 / 0,48 | **0,011 / 0,010** | – |
+| Impact de MinT, ETS | RMSSE | −1,1 % | < 0,001 | < 0,001 | 0,42 | 1 | 0,38 |
+| Impact de MinT, Chronos-2 in-context | RMSSE | −0,1 % | 1 | 1 | 1 | 1 | 0,38 |
+| Impact de MinT, TimesFM 3 / 2.5 / Moirai 2 | RMSSE | −0,2 / −0,8 / −0,5 % | ≥ 0,03 | ≥ 0,14 | 1 | 1 | – |
+| Impact de MinT, Chronos-2 in-context | MASE | +0,8 % | < 0,001 | 0,014 | 1 | 1 | 0,12 |
+| Impact de MinT, TimesFM 3 in-context | MASE | +1,6 % | < 0,001 | < 0,001 | 1 | 0,12 | 0,23 |
+| Impact de MinT, TimesFM 2.5 / Moirai 2 | MASE | +1,0 / +0,8 % | 0,024 / 0,022 | 0,16 / 0,16 | 1 / 1 | 1 / 1 | 0,73 |
+| TimesFM 3 contre Chronos-2 in-context | MASE / RMSSE | −1,0 / +0,6 % | 0,024 / 0,48 | 0,16 / 1 | 1 / 1 | 1 / 1 | – |
+
+La dernière colonne rappelle la p-valeur croisée (toutes séries) de la même comparaison en
+médiane (section 1 terdecies) ; « – » : comparaison absente ou d'une autre ampleur en médiane.
+En croisé, la p-valeur brute de Chronos-2 contre ETS en MASE est 0,006 et son intervalle à 95 %
+[−3,9 % ; −0,8 %] exclut zéro : c'est l'ajustement de Holm sur 28 tests qui la fait passer
+au-dessus de 0,05. Le test dans le temps (DM par blocs, section 1 quaterdecies) reste
+significatif pour les deux métriques.
+
+![MASE contre ETS](figures/dependence/tourism_mean/01_ecart_ets_mase.png)
+
+![RMSSE contre ETS](figures/dependence/tourism_mean/02_ecart_ets_rmsse.png)
+
+![RMSSE contre ETS + MinT](figures/dependence/tourism_mean/04_ecart_ets_mint_rmsse.png)
+
+![Impact de MinT sur le RMSSE](figures/dependence/tourism_mean/06_impact_mint_rmsse.png)
+
+**MCB.** Sur les 304 séries du bas : en MASE, TimesFM 3 in-context sans réconciliation est seul
+« aussi bon que le meilleur » (en médiane : Chronos-2 et TimesFM 3) ; en RMSSE, Chronos-2
+in-context avec ou sans MinT et TimesFM 3 in-context. Avec les 12 années comme unités (distance
+critique 3,9 rangs) : en MASE, les quatre TSFM sans réconciliation et Chronos-2 / TimesFM 3 +
+MinT ; en RMSSE, Chronos-2 et TimesFM 3 avec ou sans MinT, TimesFM 2.5 + MinT et Moirai 2 +
+MinT. **ETS, avec ou sans MinT, n'est dans le groupe de tête pour aucune métrique** (en médiane,
+ETS + MinT y était en RMSSE).
+
+### Lecture
+
+1. **Le résultat robuste change de métrique.** En médiane, c'était « Chronos-2 > ETS en MASE »
+   (p = 0,008 en croisé). En moyenne, c'est **« Chronos-2 in-context > ETS en RMSSE »** qui tient
+   partout : dans le temps, par sous-arbres, en croisé (p < 0,001) et au niveau du bas en croisé
+   (p = 0,029). L'avance en MASE (−2,2 %) tient dans le temps et par sous-arbres, plus en croisé
+   après Holm. Cohérent avec la théorie : la moyenne vise l'erreur quadratique.
+2. **TimesFM 3 in-context est le plus régulier entre séries** : il bat ETS en croisé dans les
+   deux métriques (MASE p = 0,011, RMSSE p = 0,029) ; dans le temps, seulement en MASE (DM par
+   blocs, section 1 quaterdecies). Chronos-2 in-context est donc le seul à battre ETS en RMSSE
+   à la fois dans le temps et en croisé. La différence avec Chronos-2 in-context n'est établie par
+   aucun schéma : les deux in-context sont à égalité.
+3. **Avec MinT des deux côtés**, Chronos-2 in-context bat ETS en croisé en MASE (p = 0,011) et
+   en RMSSE (p < 0,001). C'est la comparaison « pratique » (chaque modèle avec la meilleure
+   réconciliation) et elle devient solide, alors qu'en médiane l'écart de RMSSE n'était établi
+   ni dans le temps ni en croisé.
+4. **TimesFM 2.5 et Moirai 2 ne battent ETS sous aucun schéma prudent** (au mieux une à une) :
+   leur avance de 1 à 1,5 % ne se distingue pas du bruit.
+5. **MinT n'a plus aucun effet établi sur les modèles de fondation.** Son gain en RMSSE
+   (−0,1 à −0,8 %) n'est significatif sous aucun schéma, pas même par sous-arbres ; son coût en
+   MASE (+0,8 % et +1,6 % pour les deux in-context) tient par sous-arbres seulement. Pour ETS, le
+   gain de −1,1 % de RMSSE tient par sous-arbres, pas en croisé, comme en médiane.
+6. **Pour le preprint** : ces chiffres remplacent ceux de la section 1 terdecies pour Tourism
+   (la section 1 terdecies reste valable pour M5, déjà en moyenne). Formulation proposée : « les
+   deux modèles in-context battent ETS sur Tourism, de 2 à 3 %, de façon robuste à la dépendance
+   entre séries en RMSSE ; la réconciliation a posteriori n'a pas d'effet établi sur eux ».
 
 ## 1. Chronos-2 in-context bat-il Chronos + MinT ? (origine 2016)
 

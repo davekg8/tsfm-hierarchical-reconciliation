@@ -5,6 +5,12 @@
                  docs/results/tourism_large/data/tsfm_zoo/base_incoherence.csv \
         --out docs/results/tourism_large/figures/fig14_incoherence_par_annee.png
 
+En moyenne (règle finale) :
+
+    python scripts/plot_incoherence_by_year.py \
+        --inputs docs/results/tourism_large/data/mean_tail/base_incoherence.csv \
+        --out docs/results/tourism_large/figures/tourism_mean/09_incoherence_par_annee.png
+
 Une ligne par modèle. En ordonnée, l'incohérence relative (|écart à la somme des séries du
 bas| / |prévision|, colonne rel_incoherence), moyenne des niveaux agrégés : le niveau du bas
 est exclu, il est cohérent par construction (incohérence nulle). --level trace un seul niveau ;
@@ -36,6 +42,8 @@ STYLE = {
     "timesfm25_clip": ("TimesFM 2.5", "#c0398f", "--", "D"),
     "moirai2_small_clip": ("Moirai 2", "#1a9e77", "--", "v"),
 }
+# Runs en moyenne (configs/tourism_mean*.yaml) : mêmes styles, noms suffixés « _mean »
+STYLE.update({f"{k}_mean": v for k, v in list(STYLE.items()) if k != "ets_clip"})
 # Niveaux de TourismLarge, en français (Country est le total)
 LEVEL_NAMES = {
     "Country": "Total",

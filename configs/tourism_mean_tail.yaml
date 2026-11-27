@@ -76,3 +76,34 @@ significance:
              timesfm3_univariate_clip_mean, moirai2_small_clip_mean,
              chronos_bolt_small_clip_mean, timesfm25_clip_mean]
     methods: [none, bu, td_fcst_prop, mint_shrink]
+
+# Tests qui respectent la dépendance entre séries (scripts/dependence_tests.py,
+# tsfm_hier/dependence.py), refaits en moyenne (rapport, section 1 quindecies) : mêmes
+# comparaisons que le bloc de tourism_tsfm_zoo.yaml (médiane, section 1 terdecies), plus
+# Chronos-2 contre TimesFM 3 in-context. Bootstrap par sous-arbre (États) et croisé
+# (États x motifs), MCB sur le niveau du bas seul et sur les origines.
+#   python scripts/dependence_tests.py --config configs/tourism_mean_tail.yaml
+dependence:
+  alpha: 0.05
+  n_boot: 5000
+  metrics: [mase, rmsse]
+  levels: [Country/State/Zone/Region/Purpose]
+  pairs:
+    - [chronos2_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm3_in_context_clip_mean/none, ets_clip/none]
+    - [timesfm25_clip_mean/none, ets_clip/none]
+    - [moirai2_small_clip_mean/none, ets_clip/none]
+    - [chronos2_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm3_in_context_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [timesfm25_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [moirai2_small_clip_mean/mint_shrink, ets_clip/mint_shrink]
+    - [ets_clip/mint_shrink, ets_clip/none]
+    - [chronos2_in_context_clip_mean/mint_shrink, chronos2_in_context_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/mint_shrink, timesfm3_in_context_clip_mean/none]
+    - [timesfm25_clip_mean/mint_shrink, timesfm25_clip_mean/none]
+    - [moirai2_small_clip_mean/mint_shrink, moirai2_small_clip_mean/none]
+    - [timesfm3_in_context_clip_mean/none, chronos2_in_context_clip_mean/none]
+  mcb:
+    models: [ets_clip, chronos2_in_context_clip_mean, timesfm3_in_context_clip_mean,
+             timesfm25_clip_mean, moirai2_small_clip_mean]
+    methods: [none, mint_shrink]
