@@ -1,0 +1,99 @@
+# Chronos-2 in context : quelle taille de groupe ? TourismLarge, 12 origines (tests 2005-2016).
+#
+# Question : tourism_12origins.yaml passe les 555 séries en une seule entrée multivariée. Or
+# Chronos-2 a été pré-entraîné sur des groupes plus petits. La cohérence et la précision
+# dépendent-elles de la taille et de la composition des groupes ?
+#
+# Regroupements comparés (les identifiants TourismLarge = code géographique + motif, ex. AAAHol :
+# État A, zone AA, région AAA, motif Hol) :
+#   A  chronos2_univariate        une série par entrée (1)
+#   B1 c2_ic_zone                 un sous-arbre par zone : la zone, ses régions, et leurs
+#                                 croisements avec les motifs (27 groupes de 10 à 45 séries),
+#                                 plus un groupe des 40 séries Total / État (x motif)
+#   B2 c2_ic_state                un sous-arbre par État (7 groupes de 45 à 135 séries),
+#                                 plus les 5 séries Total (x motif)
+#   B3 c2_ic_purpose              un arbre géographique par motif (5 groupes de 111 séries :
+#                                 All, Hol, Vis, Bus, Oth)
+#   B4 c2_ic_rand32 / rand128     témoins sans structure : les 555 séries tirées au hasard
+#                                 (graine 0) en groupes de 32 au plus (18 groupes de 30-31) ou de 128 au plus
+#                                 (5 groupes de 111, même taille que B3)
+#   C  chronos2_in_context        toute la hiérarchie en une entrée (555)
+# Tous avec le contexte nettoyé des pics (_clip, k = 5, protocole principal) ; ETS nettoyé sert
+# de référence. Les mêmes regroupements sans nettoyage, pour la sensibilité au pic de décembre
+# 2013, sont dans tourism_c2_groups_raw.yaml (3 origines, tests 2014-2016).
+# Mêmes résidus (36 prévisions à un pas par backtest, calculées avec le même regroupement) et
+# mêmes réconciliations que tourism_12origins.yaml.
+#
+# Calcul : ~3 à 4 min par origine et par variante de Chronos-2 sur CPU 4 cœurs (temps dans
+# residuals.csv), soit ~4 à 5 h pour les 7 variantes ; quelques minutes sur GPU T4.
+#   python scripts/run_experiment.py --config configs/tourism_c2_groups.yaml --out-dir results/c2_groups
+#   python scripts/run_experiment.py --config configs/tourism_c2_groups_raw.yaml --out-dir results/c2_groups_raw
+#   python scripts/analyze_c2_groups.py --results results/c2_groups/TourismLarge \
+#       --raw-results results/c2_groups_raw/TourismLarge
+dataset: TourismLarge
+horizon: 12
+season: 12
+n_origins: 12
+origin_step: 12
+models:
+  - ets_clip
+  - chronos2_univariate_clip
+  - c2_ic_zone_clip
+  - c2_ic_state_clip
+  - c2_ic_purpose_clip
+  - c2_ic_rand32_clip
+  - c2_ic_rand128_clip
+  - chronos2_in_context_clip
+model_kwargs:
+  c2_ic_zone_clip: &zone
+    forecaster: chronos2_in_context_grouped
+    group_by: '^[A-Z]{2}(?=[A-Z]?(?:All|Hol|Vis|Bus|Oth)$)'
+    clip_spikes: 5.0
+  c2_ic_state_clip: &state
+    forecaster: chronos2_in_context_grouped
+    group_by: '^[A-Z](?=[A-Z]{0,2}(?:All|Hol|Vis|Bus|Oth)$)'
+    clip_spikes: 5.0
+  c2_ic_purpose_clip: &purpose
+    forecaster: chronos2_in_context_grouped
+    group_by: '(?:All|Hol|Vis|Bus|Oth)$'
+    clip_spikes: 5.0
+  c2_ic_rand32_clip: &rand32
+    forecaster: chronos2_in_context_grouped
+    group_size: 32
+    group_seed: 0
+    clip_spikes: 5.0
+  c2_ic_rand128_clip: &rand128
+    forecaster: chronos2_in_context_grouped
+    group_size: 128
+    group_seed: 0
+    clip_spikes: 5.0
+residuals:
+  source: auto
+  n_resid: 36
+reconciliation:
+  - none
+  - bu
+  - ols
+  - wls_struct
+  - wls_var
+  - mint_shrink
+seed: 42
+# Noms de cache sans hash des model_kwargs : chaque variante a déjà son propre nom de modèle.
+cache_kwargs_in_key: false
+
+significance:
+  alpha: 0.05
+  n_boot: 2000
+  pairs:
+    - [c2_ic_zone_clip/none, chronos2_in_context_clip/none]
+    - [c2_ic_state_clip/none, chronos2_in_context_clip/none]
+    - [c2_ic_purpose_clip/none, chronos2_in_context_clip/none]
+    - [c2_ic_rand32_clip/none, chronos2_in_context_clip/none]
+    - [c2_ic_zone_clip/none, c2_ic_rand32_clip/none]
+    - [c2_ic_zone_clip/none, chronos2_univariate_clip/none]
+    - [c2_ic_zone_clip/mint_shrink, chronos2_in_context_clip/mint_shrink]
+    - [c2_ic_zone_clip/none, ets_clip/none]
+  ranking:
+    models: [ets_clip, chronos2_univariate_clip, c2_ic_zone_clip, c2_ic_state_clip,
+             c2_ic_purpose_clip, c2_ic_rand32_clip, chronos2_in_context_clip]
+    methods: [none, mint_shrink]

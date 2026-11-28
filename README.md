@@ -78,6 +78,13 @@ python scripts/run_experiment.py --config configs/tourism_significance.yaml
 python scripts/significance_tests.py --config configs/tourism_significance.yaml
 ```
 
+Tests qui respectent la dépendance entre séries (bootstrap par sous-arbres et croisé, MCB sur le niveau du bas et sur les périodes de test), à partir du cache (bloc `dependence:` de la config, voir `src/tsfm_hier/dependence.py`) :
+
+```powershell
+python scripts/dependence_tests.py --config configs/tourism_tsfm_zoo.yaml
+python scripts/dependence_tests.py --config configs/m5_mean_tail.yaml
+```
+
 ### M5 (Walmart)
 
 `configs/m5_subset.yaml` évalue les mêmes modèles et méthodes sur M5, en données quotidiennes (horizon 28 jours, 3 origines dont le test officiel d_1942-1969). Pour tenir sur Colab, `tsfm_hier/m5.py` tire 20 articles par rayon dans les 10 magasins : les 12 niveaux de la compétition sont conservés (2 114 séries, dont 1 400 en bas, ~70 % de ventes nulles). Points propres à M5 :
@@ -87,9 +94,11 @@ python scripts/significance_tests.py --config configs/tourism_significance.yaml
 - Croston SBA comme référence intermittente, MinT suivi d'une mise à zéro des négatifs (`mint_shrink+clip0`) ;
 - Chronos-2 et TimesFM 3 in-context par article (`*_in_context_grouped`, option `group_by`).
 
+**Médiane ou moyenne.** Sur ces ventes intermittentes, la médiane (q0.5) du bas vaut presque toujours 0 : avec les TSFM réduits à leur médiane (`m5_subset.yaml`, run du 26/11), la somme des prévisions du bas ne fait qu'environ 70 % des ventes, ce qui fausse Bottom-Up, l'incohérence et le gain de MinT. Le run principal (`m5_mean.yaml`) prend la moyenne de la fonction quantile de chaque modèle (`*_mean`, `forecasters.point_from_quantiles`), garde les quantiles complets dans le cache (prévisions et backtest à un pas) et limite les résidus ajustés d'ETS aux 28 derniers (`fitted_window`), comme les 28 résidus de backtest des TSFM.
+
 ```powershell
-python scripts/run_experiment.py --config configs/m5_smoke.yaml   # essai en quelques minutes (350 séries)
-python scripts/run_experiment.py --config configs/m5_subset.yaml  # GPU conseillé (2-3 h sur T4)
+python scripts/run_experiment.py --config configs/m5_smoke.yaml  # essai en quelques minutes (350 séries)
+python scripts/run_experiment.py --config configs/m5_mean.yaml   # run principal, GPU conseillé
 ```
 
 Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipynb) (badge « Open in Colab » ci-dessus) lance les configs Chronos-2 in-context et à origines glissantes sur un GPU Colab, avec données, cache et résultats sur Google Drive. Le dépôt étant privé, il faut un secret Colab `GITHUB_TOKEN` (token fine-grained en lecture seule sur ce dépôt) pour le clone, et autoriser l'accès GitHub privé dans Colab pour que le badge ouvre le notebook.
@@ -104,7 +113,7 @@ Sans GPU local, le notebook [notebooks/colab_run.ipynb](notebooks/colab_run.ipyn
 - Das et al. (2024). *A decoder-only foundation model for time-series forecasting* (TimesFM).
 - Woo et al. (2024). *Unified training of universal time series forecasting transformers* (Moirai).
 
-Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé et [docs/related_work.md](docs/related_work.md) pour l'état de l'art, la liste de lecture et le positionnement du projet.
+Voir [docs/research_plan.md](docs/research_plan.md) pour le plan détaillé et [docs/related_work.md](docs/related_work.md) pour l'état de l'art, la liste de lecture et le positionnement du projet. Les échecs, pièges et résultats négatifs sont recensés dans [docs/failures_and_lessons.md](docs/failures_and_lessons.md).
 
 ## Licence
 

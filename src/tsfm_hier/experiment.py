@@ -16,12 +16,27 @@ Options of a config used for large or intermittent hierarchies (M5), all optiona
   "Overall" is the mean over the levels (the competition score);
 - ``reconciler``: ``dense`` (default, n x n matrices) or ``lowrank`` (OLS / WLS / MinT without
   any n x n matrix, see `reconciliation.LOWRANK_METHODS`);
+- ``model_kwargs.<name>.forecaster``: the entry of `FORECASTERS` that model ``<name>`` runs
+  (default: ``<name>`` itself). Several variants of one forecaster (e.g. Chronos-2 in context
+  with different groupings) then get their own names, hence their own cache files;
 - methods may end in ``+clip0``: the reconciled forecast with negative values set to zero
-  (no longer exactly coherent, but valid for sales).
+  (no longer exactly coherent, but valid for sales);
+- ``residuals.fitted_window``: keep only the last k fitted residuals (ETS, naive) for WLS-var
+  and MinT, so that every model's covariance is estimated on as many residuals as the
+  backtest gives the foundation models (``n_resid``);
+- ``cache_kwargs_in_key`` (default true): the cache file name of a model with
+  ``model_kwargs`` ends in a hash of them, so changing a kwarg never reuses a stale forecast.
+  Set to false only for configs run before this option existed (m5_subset.yaml).
+
+The cache keeps, besides the point forecasts and residuals, the foundation models' quantiles
+(``quantiles``, ``levels``) and the one-step backtest quantiles (``resid_quantiles``).
+residuals.csv records the MinT shrinkage intensity (``mint_lambda``) of every model x origin.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from pathlib import Path
 
@@ -30,9 +45,9 @@ import pandas as pd
 
 from . import data
 from .coherence import relative_incoherence
-from .forecasters import FORECASTERS, BaseForecast, base_forecast
+from .forecasters import FORECASTERS, BaseForecast, base_forecast, point_from_quantiles
 from .metrics import scales
-from .reconciliation import LOWRANK_METHODS, METHODS, TD_METHODS, nested_levels
+from .reconciliation import LOWRANK_METHODS, METHODS, TD_METHODS, nested_levels, shrinkage_lowrank
 
 NEEDS_RESID = {"wls_var", "mint_shrink"}
 NEEDS_HISTORY = {"td_avg_prop", "td_prop_avg"}
@@ -48,6 +63,82 @@ def td_chain(S: np.ndarray, ids, tags, levels=None) -> list[np.ndarray]:
     pos = {u: i for i, u in enumerate(ids)}
     names = list(tags) if levels is None else list(levels)
     return nested_levels(S, [np.array([pos[u] for u in tags[k]]) for k in names])
+
+
+def residual_config(cfg: dict) -> dict:
+    return {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
+
+
+def cache_name(cfg: dict, model: str, cutoff: int) -> str:
+    """File name of the cached base forecasts of `model` at `cutoff` for a config."""
+    r = residual_config(cfg)
+    tag = f"{model}_h{cfg['horizon']}_cut{cutoff}_{r['source']}{r['n_resid']}"
+    kwargs = cfg.get("model_kwargs", {}).get(model, {})
+    if kwargs and cfg.get("cache_kwargs_in_key", True):
+        digest = hashlib.sha1(json.dumps(kwargs, sort_keys=True).encode()).hexdigest()[:8]
+        tag += f"_k{digest}"
+    return f"{tag}.npz"
+
+
+def save_base(path: Path, base: BaseForecast, used: str, seconds: float) -> None:
+    extra = {  # quantiles in float32: half the size, ample precision for sales
+        k: (v.astype(np.float32) if k != "levels" else v)
+        for k, v in (
+            ("quantiles", base.quantiles),
+            ("levels", base.levels),
+            ("resid_quantiles", base.resid_quantiles),
+        )
+        if v is not None
+    }
+    np.savez(path, mean=base.mean, resid=base.resid, resid_source=used, seconds=seconds, **extra)
+
+
+def load_base(path: Path) -> tuple[BaseForecast, str, float]:
+    z = np.load(path)
+    get = lambda k: z[k] if k in z.files else None
+    base = BaseForecast(
+        z["mean"], z["resid"], get("quantiles"), get("levels"), get("resid_quantiles")
+    )
+    return base, str(z["resid_source"]), float(z["seconds"])
+
+
+def prepare_base(
+    base: BaseForecast, used: str, cfg: dict, model: str | None = None
+) -> BaseForecast:
+    """Apply ``residuals.fitted_window`` (last k fitted residuals only) to a cached forecast,
+    then ``point_override`` (see `repoint`).
+
+    ``point_override.models`` (optional) limits the override to the models listed, e.g.
+    mean_tail for the models whose quantile grid stops at 0.1-0.9 and mean for the others.
+    Without it the override applies to every model that has quantiles."""
+    k = residual_config(cfg).get("fitted_window")
+    if k and used == "fitted" and base.resid.shape[1] > k:
+        base = BaseForecast(
+            base.mean, base.resid[:, -k:], base.quantiles, base.levels, base.resid_quantiles
+        )
+    po = cfg.get("point_override")
+    if po and (po.get("models") is None or model in po["models"]):
+        base = repoint(base, po["to"], po.get("from", "mean"))
+    return base
+
+
+def repoint(base: BaseForecast, to: str, old: str = "mean") -> BaseForecast:
+    """Recompute the point forecast of a cached forecast from its quantiles, without the model.
+
+    The forecast becomes ``point_from_quantiles(quantiles, levels, to)``. Backtest residuals
+    (y - one-step point) are shifted by old point - new point, the one-step points coming from
+    ``resid_quantiles`` with the rule ``old`` the run used. Forecasts without quantiles (ETS,
+    naive, Croston) are returned unchanged.
+    """
+    if base.quantiles is None or base.levels is None:
+        return base
+    lv = np.asarray(base.levels, dtype=float)
+    mean = point_from_quantiles(base.quantiles.astype(float), lv, to)
+    resid = base.resid
+    if base.resid_quantiles is not None:
+        rq = base.resid_quantiles.astype(float)
+        resid = resid + point_from_quantiles(rq, lv, old) - point_from_quantiles(rq, lv, to)
+    return BaseForecast(mean, resid, base.quantiles, base.levels, base.resid_quantiles)
 
 
 def load_dataset(cfg: dict, data_dir: str = "data"):
@@ -169,7 +260,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
     trim = cfg.get("trim_leading_zeros", False)
     engine = cfg.get("reconciler", "dense")
     freq = pd.infer_freq(dates)
-    rcfg = {"source": "auto", "n_resid": 36, **cfg.get("residuals", {})}
+    rcfg = residual_config(cfg)
     cutoffs = origins(Y.shape[1], h, cfg.get("n_origins", 1), cfg.get("origin_step"))
     chain = td_chain(S, ids, tags, cfg.get("td_levels"))
     dollars = None
@@ -186,19 +277,17 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
 
     results, coherence_rows, resid_rows = [], [], []
     for model in cfg["models"]:
-        kwargs = cfg.get("model_kwargs", {}).get(model, {})
+        kwargs = dict(cfg.get("model_kwargs", {}).get(model, {}))
+        forecaster = FORECASTERS[kwargs.pop("forecaster", model)]
         for k, cutoff in enumerate(cutoffs):
             y_train, y_test = Y[:, :cutoff], Y[:, cutoff : cutoff + h]
-            tag = f"{model}_h{h}_cut{cutoff}_{rcfg['source']}{rcfg['n_resid']}"
-            cache = out / "cache" / f"{tag}.npz"
+            cache = out / "cache" / cache_name(cfg, model, cutoff)
             if cache.exists():
-                z = np.load(cache)
-                base = BaseForecast(z["mean"], z["resid"])
-                used, secs = str(z["resid_source"]), float(z["seconds"])
+                base, used, secs = load_base(cache)
             else:
                 t0 = time.perf_counter()
                 base, used = base_forecast(
-                    FORECASTERS[model],
+                    forecaster,
                     y_train,
                     h,
                     resid_source=rcfg["source"],
@@ -210,7 +299,8 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
                     **kwargs,
                 )
                 secs = time.perf_counter() - t0
-                np.savez(cache, mean=base.mean, resid=base.resid, resid_source=used, seconds=secs)
+                save_base(cache, base, used, secs)
+            base = prepare_base(base, used, cfg, model)
             print(
                 f"[{model}] origin {k} ({dates[cutoff].date()}): {secs:.1f}s, "
                 f"residuals {used} {base.resid.shape}"
@@ -223,6 +313,8 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
                     "resid_source": used,
                     "n_resid": base.resid.shape[1],
                     "seconds": secs,
+                    "mint_lambda": shrinkage_lowrank(base.resid)[2],
+                    "has_quantiles": base.quantiles is not None,
                 }
             )
 

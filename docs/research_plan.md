@@ -160,6 +160,7 @@ Config : [`configs/tourism_chronos2_incontext.yaml`](../configs/tourism_chronos2
 - [ ] Chronos-2 in-context : taille du groupe (hiérarchie entière vs sous-arbres) et in-context du bas seul + Bottom-Up
 
 ### Phase 6 — Rédaction (semaines 11-12)
+- [x] Plan du preprint, brouillon Méthode et Données, résumé d'une page : [`docs/preprint/`](preprint/plan.md)
 - [ ] Figures, tableaux, article / rapport
 
 ## 3. Risques

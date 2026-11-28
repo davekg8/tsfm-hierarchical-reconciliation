@@ -170,13 +170,14 @@ def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
     shapes = []
 
     class FakePipe:
+        quantiles = (0.1, 0.5, 0.9)
+
         def predict_quantiles(self, inputs, prediction_length, quantile_levels, batch_size):
             shapes.append([np.shape(x) for x in inputs])
-            means = [
-                FakeTensor(np.repeat(np.atleast_2d(x)[:, -1:], prediction_length, axis=1))
-                for x in inputs
-            ]
-            return None, means
+            last = [np.repeat(np.atleast_2d(x)[:, -1:], prediction_length, axis=1) for x in inputs]
+            # (n_variates, h, Q): last value -1, last value, last value +1
+            qs = [FakeTensor(m[:, :, None] + np.array([-1.0, 0.0, 1.0])) for m in last]
+            return qs, [FakeTensor(m) for m in last]
 
     monkeypatch.setattr(forecasters, "_chronos_pipeline", lambda model_id: FakePipe())
     Y = synthetic_panel()
@@ -184,6 +185,8 @@ def test_chronos2_in_context_backtest_passes_whole_hierarchy(monkeypatch):
     assert used == "backtest"
     assert shapes == [[(7, T)]] + [[(7, t)] for t in range(T - 5, T)]
     assert np.allclose(base.resid, Y[:, -5:] - Y[:, -6:-1])
+    assert base.quantiles.shape == (7, 3, 6) and base.resid_quantiles.shape == (7, 3, 5)
+    assert np.allclose(base.resid_quantiles[:, 1], Y[:, -6:-1])
 
 
 def test_clip_outliers_removes_isolated_spike_only():
@@ -213,3 +216,101 @@ def test_with_clipped_context_keeps_raw_fitted_residuals():
     # ...but its residuals are measured against the raw series, spike included.
     assert clean.resid[0, 40 - 12] > 1000
     np.testing.assert_allclose(clean.resid[1], raw.resid[1])
+
+
+def test_run_model_alias_uses_named_forecaster_and_own_cache(tmp_path, monkeypatch):
+    """model_kwargs.<name>.forecaster: two variants of one forecaster, each with its kwargs."""
+    Y = synthetic_panel()
+    dates = pd.date_range("2000-01-01", periods=T, freq="MS")
+    Y_df = pd.DataFrame(
+        {"unique_id": np.repeat(IDS, T), "ds": np.tile(dates, len(IDS)), "y": Y.ravel()}
+    )
+    tags = {"Total": ["Total"], "Mid": ["A", "B"], "Bottom": ["AA", "AB", "BA", "BB"]}
+    monkeypatch.setattr(
+        experiment, "load_dataset", lambda cfg, d: (Y_df, pd.DataFrame(S, index=IDS), tags)
+    )
+    seen = []
+
+    def fake(Ytr, h, shift=0.0, **_):
+        seen.append(shift)
+        return BaseForecast(np.repeat(Ytr[:, -1:], h, axis=1) + shift)
+
+    monkeypatch.setitem(FORECASTERS, "fake", fake)
+    cfg = {
+        "dataset": "Synthetic",
+        "horizon": 6,
+        "season": 12,
+        "models": ["v0", "v1"],
+        "model_kwargs": {"v0": {"forecaster": "fake"}, "v1": {"forecaster": "fake", "shift": 1.0}},
+        "residuals": {"source": "backtest", "n_resid": 4},
+        "reconciliation": ["none"],
+    }
+    experiment.run(cfg, data_dir=str(tmp_path), out_dir=str(tmp_path))
+    assert set(seen) == {0.0, 1.0}
+    cache = sorted(p.name.split("_h")[0] for p in (tmp_path / "Synthetic" / "cache").iterdir())
+    assert cache == ["v0", "v1"]
+    assert cfg["model_kwargs"]["v1"]["forecaster"] == "fake"  # config left untouched
+
+
+def test_mean_tail_recovers_skewed_mean():
+    """mean_tail on a 0.1 ... 0.9 grid gets close to the true mean of an exponential law."""
+    from scipy import stats
+
+    from tsfm_hier.forecasters import point_from_quantiles
+
+    lv = np.arange(1, 10) / 10
+    q = stats.expon().ppf(lv)[None, :]
+    assert point_from_quantiles(q, lv, "mean")[0] < 0.92
+    assert abs(point_from_quantiles(q, lv, "mean_tail")[0] - 1.0) < 0.01
+    sym = stats.norm(5, 1).ppf(lv)[None, :]
+    assert abs(point_from_quantiles(sym, lv, "mean_tail")[0] - 5.0) < 1e-9
+
+
+def test_repoint_shifts_backtest_residuals():
+    from tsfm_hier.experiment import repoint
+    from tsfm_hier.forecasters import BaseForecast, point_from_quantiles
+
+    rng = np.random.default_rng(0)
+    lv = np.arange(1, 10) / 10
+    q = np.sort(rng.gamma(0.5, 2.0, size=(4, 9, 3)), axis=1)
+    rq = np.sort(rng.gamma(0.5, 2.0, size=(4, 9, 5)), axis=1)
+    y = rng.poisson(1.0, size=(4, 5)).astype(float)
+    old = BaseForecast(point_from_quantiles(q, lv), y - point_from_quantiles(rq, lv), q, lv, rq)
+    new = repoint(old, "mean_tail")
+    np.testing.assert_allclose(new.mean, point_from_quantiles(q, lv, "mean_tail"))
+    np.testing.assert_allclose(new.resid, y - point_from_quantiles(rq, lv, "mean_tail"))
+    assert repoint(BaseForecast(old.mean, old.resid), "mean_tail").mean is old.mean
+
+
+def test_point_override_limited_to_listed_models():
+    """point_override.models: only the listed models are repointed (mean_tail for the 0.1-0.9
+    grids), the others keep their cached mean (configs/tourism_mean_tail.yaml)."""
+    from tsfm_hier.experiment import prepare_base
+    from tsfm_hier.forecasters import BaseForecast, point_from_quantiles
+
+    lv = np.arange(1, 10) / 10
+    q = np.sort(np.random.default_rng(0).exponential(size=(3, 9, 4)), axis=1)
+    base = BaseForecast(point_from_quantiles(q, lv, "mean"), np.zeros((3, 5)), q, lv)
+    cfg = {"point_override": {"from": "mean", "to": "mean_tail", "models": ["a"]}}
+    np.testing.assert_allclose(
+        prepare_base(base, "backtest", cfg, "a").mean, point_from_quantiles(q, lv, "mean_tail")
+    )
+    assert prepare_base(base, "backtest", cfg, "b").mean is base.mean
+    del cfg["point_override"]["models"]
+    np.testing.assert_allclose(
+        prepare_base(base, "backtest", cfg, "b").mean, point_from_quantiles(q, lv, "mean_tail")
+    )
+
+
+def test_tourism_mean_configs_use_registered_models():
+    import yaml
+
+    from tsfm_hier.forecasters import FORECASTERS
+
+    for name in ("tourism_mean", "tourism_mean_tail"):
+        cfg = yaml.safe_load(open(f"configs/{name}.yaml", encoding="utf-8"))
+        assert all(m in FORECASTERS for m in cfg["models"])
+        for a, b in cfg["significance"]["pairs"]:
+            assert a.split("/")[0] in cfg["models"] and b.split("/")[0] in cfg["models"]
+    tail = yaml.safe_load(open("configs/tourism_mean_tail.yaml", encoding="utf-8"))
+    assert set(tail["point_override"]["models"]) <= set(tail["models"])
