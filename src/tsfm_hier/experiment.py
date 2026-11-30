@@ -31,6 +31,10 @@ Options of a config used for large or intermittent hierarchies (M5), all optiona
 The cache keeps, besides the point forecasts and residuals, the foundation models' quantiles
 (``quantiles``, ``levels``) and the one-step backtest quantiles (``resid_quantiles``).
 residuals.csv records the MinT shrinkage intensity (``mint_lambda``) of every model x origin.
+
+``seed`` (default 42) seeds `random`, NumPy and PyTorch at the start of the run, and every run
+writes ``environment.json`` (package versions, git commit, GPU, Hugging Face snapshot of each
+foundation model) and ``config.yaml`` next to its CSVs (see `provenance`).
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from . import data
 from .coherence import relative_incoherence
 from .forecasters import FORECASTERS, BaseForecast, base_forecast, point_from_quantiles
 from .metrics import scales
+from .provenance import set_seed, write_provenance
 from .reconciliation import LOWRANK_METHODS, METHODS, TD_METHODS, nested_levels, shrinkage_lowrank
 
 NEEDS_RESID = {"wls_var", "mint_shrink"}
@@ -251,6 +256,7 @@ def origins(T: int, h: int, n_origins: int = 1, step: int | None = None) -> list
 
 
 def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataFrame:
+    set_seed(cfg.get("seed", 42))
     Y_df, S_df, tags = load_dataset(cfg, data_dir)
     ids = list(S_df.index)
     S = S_df.to_numpy(dtype=float)
@@ -343,6 +349,7 @@ def run(cfg: dict, data_dir: str = "data", out_dir: str = "results") -> pd.DataF
     df.to_csv(out / "accuracy_by_level.csv", index=False)
     pd.DataFrame(coherence_rows).to_csv(out / "base_incoherence.csv", index=False)
     pd.DataFrame(resid_rows).to_csv(out / "residuals.csv", index=False)
+    write_provenance(out, cfg)
     return df
 
 
