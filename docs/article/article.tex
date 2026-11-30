@@ -1,0 +1,259 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{siunitx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+
+\sisetup{output-decimal-marker={,}}
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\captionsetup[table]{position=top,skip=4pt}
+\captionsetup[figure]{skip=4pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\frenchsetup{StandardLists=true}
+
+\newcommand{\ic}{\textsc{ic}}
+
+\title{\textbf{Les modèles de fondation pour séries temporelles ont-ils encore besoin de réconciliation hiérarchique ?}\\[0.3em]
+\large Une évaluation zero-shot sur TourismLarge et M5}
+\author{David \textsc{Egbakou}\\ \small CY Tech}
+\date{Novembre 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Les modèles de fondation pour séries temporelles (TSFM) produisent des prévisions zero-shot série par série, ou conjointement pour un groupe de séries (mode \emph{in-context}). Appliqués à une hiérarchie, ils ne garantissent pas que les prévisions des agrégats égalent la somme de celles des séries qui les composent. Cet article mesure, sur TourismLarge (555 séries, 12 années de test) et sur un sous-échantillon de M5 (2\,114 séries, 6 fenêtres de 28 jours), l'incohérence des prévisions de sept configurations de TSFM (Chronos-2, TimesFM 2.5 et 3, Moirai 2, Chronos-Bolt) et l'effet de la réconciliation (Bottom-Up, Top-Down, OLS, WLS, MinT), chaque modèle étant comparé à lui-même, avec ETS comme référence. Le résultat principal est méthodologique : la prévision ponctuelle renvoyée par défaut par ces modèles est la médiane, et une somme de médianes sous-estime le total (de 12 à 17\,\% sur TourismLarge, de 31\,\% sur M5). Avec la médiane, les TSFM paraissent 1,3 à 1,6 fois plus incohérents qu'ETS et MinT leur apporte de 1 à 2\,\% de RMSSE au prix de 3\,\% de MASE. Avec la moyenne de leur fonction quantile, ils deviennent plus cohérents qu'ETS sur TourismLarge (4,9 à 7,8\,\% contre 9,5\,\%) et MinT n'a plus d'effet établi sur eux. Chronos-2 et TimesFM 3 en mode in-context battent ETS de 2 à 3\,\% sur TourismLarge, de façon robuste à la dépendance entre séries en RMSSE ; sur M5, aucune avance en WRMSSE ne résiste à un bootstrap respectant la structure hiérarchique.
+\end{abstract}
+
+\section{Introduction}
+
+La prévision hiérarchique impose une contrainte d'agrégation : la prévision du total doit égaler la somme des prévisions des régions, elles-mêmes sommes des prévisions des magasins ou des produits. Des prévisions produites indépendamment pour chaque série ne la respectent pas. La réconciliation a posteriori, de Bottom-Up à MinT \citep{hyndman2011,wickramasuriya2019}, projette les prévisions de base sur l'espace des prévisions cohérentes et améliore en général leur précision lorsque les prévisions de base sont des modèles statistiques ajustés série par série \citep{athanasopoulos2024}.
+
+Les modèles de fondation pour séries temporelles (TSFM) changent deux éléments de ce cadre. D'une part, ils sont utilisés sans apprentissage sur les données cibles (zero-shot), ce qui prive MinT des résidus d'ajustement qui servent à estimer la covariance des erreurs. D'autre part, certains, comme Chronos-2 \citep{ansari2025chronos2}, acceptent plusieurs séries en une entrée et partagent l'information entre elles par une attention de groupe ; ce mode \emph{in-context} pourrait rendre les prévisions plus cohérentes sans réconciliation. Le rapport étendu de Chronos-2 \citep{ansari2026chronos2} rapporte ainsi une incohérence de 15,2\,\% en mode univarié et de 4,4\,\% en mode in-context sur Tourism, avec Bottom-Up comme seule réconciliation. Les benchmarks généraux de TSFM \citep{aksu2024gifteval} ne rapportent ni cohérence ni précision par niveau d'agrégation.
+
+La question étudiée est la suivante : appliqués en zero-shot à une hiérarchie, les TSFM produisent-ils des prévisions assez cohérentes, et assez précises à chaque niveau, pour que la réconciliation n'apporte plus de gain ? Quatre hypothèses ont été posées avant les expériences : (H1) les TSFM sont incohérents, d'une ampleur comparable à ETS ; (H2) MinT les améliore, mais moins qu'ETS ; (H3) ce gain se concentre aux niveaux bas ; (H4) la réconciliation probabiliste améliore leur CRPS.
+
+Les contributions sont les suivantes. (i) Un protocole qui mesure l'effet de chaque méthode de réconciliation modèle par modèle, sur 12 années de test et 6 fenêtres, avec des tests qui respectent à la fois la dépendance temporelle et la dépendance entre séries d'une même hiérarchie. (ii) La mise en évidence d'un artefact : la prévision médiane, renvoyée par défaut, fausse l'incohérence mesurée, le coût de Bottom-Up et l'apport apparent de MinT. (iii) Les résultats corrigés pour sept configurations de TSFM sur deux jeux de données. (iv) Un relevé des résultats qui n'ont pas résisté aux corrections successives.
+
+\section{Cadre et travaux liés}
+\label{sec:cadre}
+
+Une hiérarchie de $n$ séries dont $m$ au niveau le plus bas s'écrit $\mathbf{y}_t = \mathbf{S}\,\mathbf{b}_t$, où $\mathbf{S}\in\{0,1\}^{n\times m}$ est la matrice de sommation et $\mathbf{b}_t$ le vecteur des séries du bas. Les méthodes linéaires de réconciliation produisent $\tilde{\mathbf{y}} = \mathbf{S}\mathbf{G}\hat{\mathbf{y}}$ à partir des prévisions de base $\hat{\mathbf{y}}$. Bottom-Up (BU) ne garde que le bas. Top-Down (TD) répartit le total selon des proportions historiques ou selon les proportions des prévisions \citep{athanasopoulos2009}. La famille des moindres carrés prend $\mathbf{G} = (\mathbf{S}^\top\mathbf{W}^{-1}\mathbf{S})^{-1}\mathbf{S}^\top\mathbf{W}^{-1}$ : OLS avec $\mathbf{W}=\mathbf{I}$ \citep{hyndman2011}, WLS-struct avec $\mathbf{W}=\mathrm{diag}(\mathbf{S}\mathbf{1})$, WLS-var avec la variance des résidus, et MinT avec leur covariance, rétrécie vers la diagonale par un coefficient $\lambda$ \citep{wickramasuriya2019}. Ces méthodes sont des projections, optimales au sens quadratique \citep{panagiotelis2021} : elles supposent implicitement des prévisions de base non biaisées pour la moyenne. ERM \citep{bentaieb2019} lève cette hypothèse ; il n'est pas évalué ici.
+
+Les TSFM étudiés sont Chronos-Bolt \citep{ansari2024chronos}, Chronos-2 \citep{ansari2025chronos2}, TimesFM 2.5 et 3 \citep{das2024timesfm} et Moirai 2 \citep{woo2024moirai}. Tous renvoient une grille de quantiles : 21 quantiles de 0,01 à 0,99 pour Chronos-2, 9 quantiles de 0,1 à 0,9 pour les autres. Chronos-2 et TimesFM 3 acceptent en plus une entrée multivariée (mode in-context, noté \ic{} dans la suite). Les approches qui apprennent la cohérence de bout en bout \citep{rangapuram2021,cristian2025core} sont hors du champ : elles exigent un entraînement sur les données cibles.
+
+\section{Protocole expérimental}
+\label{sec:protocole}
+
+\paragraph{Données.} Le tableau~\ref{tab:donnees} résume les deux jeux. TourismLarge est une hiérarchie groupée (géographie croisée avec le motif de voyage) de séries mensuelles continues. Pour M5, 20 articles par rayon sont tirés dans les 10 magasins (graine 42) en conservant les 12 niveaux de la compétition ; environ 70\,\% des jours du bas sont des ventes nulles.
+
+\begin{table}[!htb]
+\centering
+\caption{Jeux de données et protocole d'évaluation.}
+\label{tab:donnees}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & TourismLarge & M5 (sous-échantillon) \\
+\midrule
+Séries (bas) & 555 (304 Région $\times$ Motif) & 2\,114 (1\,400 Magasin $\times$ Article) \\
+Niveaux & 8 & 12 \\
+Fréquence, horizon & mensuelle, 12 mois & journalière, 28 jours \\
+Fenêtres de test & 12 années (2005 à 2016) & 6 fenêtres (janvier à juin 2016) \\
+Historique & 84 à 216 mois & jusqu'à 1\,941 jours \\
+Résidus pour WLS-var et MinT & 36 prévisions à un pas & 28 prévisions à un pas \\
+Métriques & MASE, RMSSE & MASE, RMSSE, WRMSSE \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Modèles.} Les TSFM sont utilisés en zero-shot. Chronos-2 et TimesFM 3 sont évalués série par série et en mode \ic{} (hiérarchie entière en une entrée sur TourismLarge, groupes par article sur M5). Les références sont le naïf saisonnier, ETS et, sur M5, Croston SBA. Les pics isolés du contexte (point supérieur à 5 fois une base robuste, 0,8\,\% des points de TourismLarge) sont remplacés par cette base pour \emph{tous} les modèles ; les cibles et les échelles des métriques restent les valeurs observées.
+
+\paragraph{Prévision ponctuelle.} Les campagnes initiales ont retenu la médiane (q0,5), sortie par défaut des modèles. La règle finale prend la moyenne de la fonction quantile, intégrée sur la grille. Pour les trois modèles à grille 0,1--0,9 (TimesFM 2.5, Moirai 2, Chronos-Bolt), la fonction quantile est prolongée par des queues exponentielles calées sur les deux quantiles extrêmes. Cette règle a été choisie au vu d'un critère qui ne fait pas intervenir l'erreur de prévision : le rapport entre la somme des prévisions du bas et la prévision du total.
+
+\paragraph{Réconciliation.} Chaque modèle passe par les méthodes de la section~\ref{sec:cadre}. Les résidus des TSFM proviennent d'un backtest à un pas, ceux d'ETS de l'ajustement (limités aux 28 derniers sur M5). Sur M5, OLS, WLS et MinT sont calculés sans matrice $n\times n$, avec une covariance « diagonale plus rang faible » ; $\lambda$ y vaut de 0,84 à 0,95.
+
+\paragraph{Métriques.} Le MASE et le RMSSE mettent l'erreur absolue et l'erreur quadratique à l'échelle du naïf saisonnier (naïf à un pas sur M5). Le WRMSSE pondère les 12 niveaux de M5 par le chiffre d'affaires, comme dans la compétition. L'incohérence relative d'un nœud agrégé $i$ est $|\hat y_i - \sum_{j\in\mathcal{B}(i)} \hat y_j| / |\hat y_i|$, où $\mathcal{B}(i)$ désigne les séries du bas qui le composent ; elle est moyennée sur l'horizon, par niveau, puis sur les niveaux agrégés (7 sur TourismLarge, 9 sur M5). L'impact d'une méthode $r$ sur un modèle $m$ est $G(m,r) = \bar e(m,r)/\bar e(m,\text{base}) - 1$ (négatif : la méthode réduit l'erreur).
+
+\paragraph{Tests statistiques.} Les années (ou fenêtres) de test servent d'unités pour un test de Diebold-Mariano par blocs : la différence de perte est moyennée sur toutes les séries d'un niveau à chaque date, puis sur chaque fenêtre, ce qui laisse la dépendance entre séries à l'intérieur de chaque point. Entre séries, trois bootstraps (5\,000 tirages, fenêtres toujours tirées en bloc) estiment l'intervalle de l'écart relatif : séries tirées une à une, sous-arbres tirés en bloc (8 États, 14 groupes de magasins), et sous-arbres croisés avec les motifs ou rayons \citep{owen2007}. Ce dernier schéma, le plus prudent, autorise des chocs communs le long des deux dimensions de la hiérarchie groupée. Les p-valeurs sont ajustées par la méthode de Holm dans chaque famille (28 tests par métrique et par schéma sur TourismLarge).
+
+\section{Résultats}
+\label{sec:resultats}
+
+\subsection{La prévision médiane fausse la mesure}
+\label{sec:mediane}
+
+La médiane minimise l'erreur absolue, la moyenne l'erreur quadratique ; seule la moyenne est additive. Sur des séries du bas asymétriques à droite, la somme des médianes sous-estime donc la prévision du total. Sur TourismLarge, la somme des médianes du bas de Chronos-Bolt est inférieure au total réel de 12 à 17\,\% selon l'origine, et la médiane est inférieure à la moyenne pour 99\,\% des séries du bas. Sur M5, la médiane vaut zéro pour 71\,\% des séries du bas et la somme du bas de Chronos-2 \ic{} ne représente que 69\,\% des ventes (1\,340 unités par jour contre 1\,944).
+
+La figure~\ref{fig:m5} montre la conséquence sur M5. Avec la médiane, Bottom-Up augmente le RMSSE du total de 133 à 208\,\% pour les TSFM, contre 5\,\% pour ETS, et leur incohérence atteint 32 à 41\,\%. Avec la moyenne, Bottom-Up retrouve pour Chronos-2 et TimesFM 3 un coût comparable à celui d'ETS ($-1{,}1$ à $+4{,}8$\,\%) et leur incohérence tombe à 5,5--6,5\,\%. Pour les trois modèles à grille 0,1--0,9, un biais persiste (somme du bas 12 à 16\,\% sous le total) : tronquer la grille de Chronos-2 à 0,1--0,9 fait passer sa somme du bas de 93\,\% à 86\,\% du total, le niveau de Chronos-Bolt. La queue exponentielle ramène l'impact de Bottom-Up sur le total de $+40$\,\% à $+5$\,\% pour Moirai 2 et de $+40$\,\% à $+10$\,\% pour TimesFM 2.5 ; appliquée à TimesFM 3, dont la moyenne n'était pas biaisée, elle porte la somme du bas au-dessus du total et augmente son incohérence (de 6,6 à 11,2\,\%), d'où la règle mixte retenue.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig5_m5_mediane_moyenne.pdf}
+\caption{M5, médiane (q0,5) contre moyenne de la grille de quantiles, par modèle, sur les trois fenêtres de test communes aux deux règles (28 mars, 25 avril et 23 mai 2016). (a) Variation relative du RMSSE du niveau Total entre la prévision de base et Bottom-Up, en pourcentage. (b) Incohérence relative des prévisions de base, moyenne des 9 niveaux agrégés au-dessus de l'article, en pourcentage. ETS est une prévision de moyenne : ses deux barres sont identiques. Moyenne sans queue corrigée pour tous les modèles.}
+\label{fig:m5}
+\end{figure}
+
+Sur TourismLarge, l'effet est de même sens mais plus faible. Les campagnes en médiane et en moyenne sont rapportées côte à côte dans la suite ; les conclusions retenues sont celles de la règle finale.
+
+\subsection{Incohérence des prévisions de base (H1)}
+
+La figure~\ref{fig:incoherence} compare l'incohérence des prévisions de base sur TourismLarge selon la règle. Avec la médiane, les TSFM s'écartent de la somme de leurs prévisions du bas de 12,5 à 14,9\,\%, contre 9,5\,\% pour ETS. Avec la moyenne, ils descendent à 4,9--7,8\,\%, tous sous ETS ; Chronos-2 \ic{} est le plus cohérent (4,9\,\%), et il l'est chaque année de 2005 à 2016 (4,1 à 6,4\,\%). L'écart-type annuel de l'incohérence des TSFM est de 0,4 à 1,0 point, contre 4,9 points pour ETS, dont l'incohérence atteint 24,9\,\% en 2005, année au plus court historique (84 mois).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_incoherence_tourism.pdf}
+\caption{TourismLarge, incohérence relative des prévisions de base par modèle, selon la prévision ponctuelle retenue : médiane (q0,5) ou moyenne des quantiles (règle finale, avec queue exponentielle pour TimesFM 2.5, Moirai 2 et Chronos-Bolt). Moyenne sur les 7 niveaux agrégés et les 12 années de test (2005 à 2016). Pics du contexte nettoyés pour tous les modèles. IC : mode in-context (hiérarchie entière en une entrée).}
+\label{fig:incoherence}
+\end{figure}
+
+Sur M5, avec la règle finale, ETS reste le moins incohérent dans chaque fenêtre et à chacun des 9 niveaux agrégés (3,7\,\% en moyenne, contre 6,0 à 6,6\,\% pour Chronos-2 et TimesFM 3, et 7,4 à 9,0\,\% pour les trois modèles à grille corrigée). Le mode in-context ne réduit l'incohérence que marginalement (Chronos-2 : 6,0 contre 6,4\,\% ; TimesFM 3 : 6,3 contre 6,6\,\%). Notre reproduction du protocole de \citet{ansari2026chronos2} retrouve leur 15,2\,\% univarié lorsque la médiane est retenue, mais pas leur 4,4\,\% in-context : avec la médiane, l'in-context de Chronos-2 ne réduit pas l'incohérence (15,0 contre 14,5\,\% sur 12 origines), et avec la moyenne il la ramène à 6,2\,\% contre 7,2\,\% en univarié.
+
+\subsection{Précision des prévisions de base}
+
+Le tableau~\ref{tab:tourism} donne la précision de chaque modèle sur TourismLarge avec la règle finale. Chronos-2 \ic{} et TimesFM 3 \ic{} battent ETS de 2,2 à 3,2\,\% en MASE et de 2,4 à 2,9\,\% en RMSSE. Dans le temps (Diebold-Mariano par blocs sur 12 années, Holm), l'avance de Chronos-2 \ic{} est significative pour les deux métriques ($p<0{,}001$) et celle de TimesFM 3 \ic{} en MASE seulement ($p<0{,}001$). Chronos-Bolt est moins précis qu'ETS ($+4{,}5$\,\% en MASE, $p=0{,}01$).
+
+\begin{table}[t]
+\centering
+\caption{TourismLarge, règle finale (moyenne des quantiles), 555 séries, moyenne des 12 années de test. Erreur des prévisions de base, écart relatif à ETS, incohérence moyenne des 7 niveaux agrégés et impact de trois méthodes de réconciliation sur le modèle lui-même ($G$, en \%, négatif : erreur plus faible).}
+\label{tab:tourism}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{MASE} & \multicolumn{2}{c}{RMSSE} & Incoh. & \multicolumn{2}{c}{Bottom-Up} & \multicolumn{2}{c}{MinT} & WLS-struct \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){7-8}\cmidrule(lr){9-10}\cmidrule(l){11-11}
+Modèle & base & vs ETS & base & vs ETS & (\%) & MASE & RMSSE & MASE & RMSSE & RMSSE \\
+\midrule
+ETS            & 0,765 & --      & 0,706 & --      & 9,5 & $-0{,}3$ & $+0{,}1$ & $+0{,}4$ & $-1{,}1$ & $+0{,}7$ \\
+Chronos-2 \ic{}  & 0,748 & $-2{,}2$ & 0,686 & $-2{,}9$ & 4,9 & $-0{,}1$ & $+0{,}1$ & $+0{,}8$ & $-0{,}1$ & $+0{,}2$ \\
+Chronos-2      & 0,760 & $-0{,}6$ & 0,695 & $-1{,}6$ & 6,6 & $+0{,}3$ & $+0{,}5$ & $+0{,}4$ & $-0{,}5$ & $0{,}0$ \\
+TimesFM 3 \ic{}  & 0,740 & $-3{,}2$ & 0,689 & $-2{,}4$ & 6,6 & $+0{,}1$ & $+0{,}6$ & $+1{,}6$ & $-0{,}2$ & $+0{,}3$ \\
+TimesFM 3      & 0,745 & $-2{,}5$ & 0,694 & $-1{,}8$ & 7,5 & $+0{,}6$ & $+1{,}1$ & $+1{,}2$ & $-0{,}5$ & $-0{,}1$ \\
+TimesFM 2.5    & 0,755 & $-1{,}3$ & 0,700 & $-0{,}9$ & 7,8 & $+1{,}1$ & $+1{,}8$ & $+1{,}0$ & $-0{,}8$ & $-0{,}5$ \\
+Moirai 2       & 0,753 & $-1{,}5$ & 0,698 & $-1{,}2$ & 6,8 & $+0{,}4$ & $+0{,}8$ & $+0{,}8$ & $-0{,}5$ & $0{,}0$ \\
+Chronos-Bolt   & 0,799 & $+4{,}5$ & 0,730 & $+3{,}4$ & 6,9 & $+1{,}1$ & $+1{,}6$ & $-1{,}1$ & $-2{,}4$ & $-0{,}7$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La figure~\ref{fig:annees} décompose l'écart de Chronos-2 \ic{} à ETS par année. Avec la médiane, l'écart de MASE va de $-5$ à $-10$\,\% sur 2005--2013 et de $-0{,}3$ à $-1{,}5$\,\% sur 2014--2016, et l'écart de RMSSE devient positif sur 2014--2016 ($+1{,}2$ à $+2{,}6$\,\%). Avec la moyenne, l'écart est négatif chaque année dans les deux métriques ($-1{,}1$ à $-3{,}3$\,\% en MASE, $-1{,}6$ à $-4{,}5$\,\% en RMSSE).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_ecart_ets_par_annee.pdf}
+\caption{TourismLarge, écart relatif d'erreur entre Chronos-2 in-context et ETS, sans réconciliation, toutes séries, pour chaque année de test : (a) MASE, (b) RMSSE. Cercles et tirets : prévision médiane ; carrés et trait plein : moyenne des quantiles. Une valeur négative correspond à une erreur plus faible que celle d'ETS.}
+\label{fig:annees}
+\end{figure}
+
+La figure~\ref{fig:bootstrap} confronte ces écarts à la dépendance entre séries. En tirant les séries une à une, les quatre TSFM battent ETS en MASE. En tirant les États et les motifs en bloc (schéma croisé), seuls restent significatifs après Holm TimesFM 3 \ic{} en MASE ($p=0{,}011$) et en RMSSE ($p=0{,}029$), et Chronos-2 \ic{} en RMSSE ($p<0{,}001$, et $p=0{,}029$ au seul niveau du bas). L'avance de Chronos-2 \ic{} en MASE ne l'est plus ($p=0{,}13$ ; $p$ brute 0,006, intervalle $[-3{,}9\,;\,-0{,}8]$\,\%). TimesFM 2.5 et Moirai 2 ne battent ETS sous aucun schéma prudent. Les deux modèles in-context ne se distinguent l'un de l'autre sous aucun schéma.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4_ecart_ets_bootstrap.pdf}
+\caption{TourismLarge, règle finale : écart relatif d'erreur de chaque TSFM à ETS, sans réconciliation, toutes séries, 12 années, en (a) MASE et (b) RMSSE. Points : estimation ; barres : intervalle percentile à 95\,\% de trois bootstraps (5\,000 tirages, années tirées en bloc) qui tirent les séries une à une, les États en bloc, ou les États et les motifs croisés. Intervalles non ajustés pour les comparaisons multiples.}
+\label{fig:bootstrap}
+\end{figure}
+
+Sur M5 (tableau~\ref{tab:m5}), les TSFM battent ETS de 3,9 à 8,1\,\% en WRMSSE. L'écart n'est établi ni dans le temps (6 fenêtres, DM par blocs, $p$ Holm $=1$) ni en bootstrap croisé (magasins et rayons en bloc, $p\geq 0{,}17$). En métriques non pondérées, l'avance de Chronos-2 \ic{} en RMSSE ($-2{,}3$\,\%) et celle de TimesFM 2.5 en MASE ($-6{,}4$\,\%) restent significatives en croisé ($p<0{,}001$).
+
+\begin{table}[t]
+\centering
+\caption{M5, règle finale, 2\,114 séries, moyenne des 6 fenêtres de 28 jours. WRMSSE des prévisions de base, écarts relatifs à ETS et impact de deux méthodes de réconciliation sur le modèle lui-même (en \%, négatif : erreur plus faible). (a) : moyenne avec queue exponentielle. (b) : moyenne gonflée par une fenêtre où MinT diverge (section~\ref{sec:recon}).}
+\label{tab:m5}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Modèle & WRMSSE & WRMSSE vs ETS & MASE vs ETS & MinT (WRMSSE) & WLS-struct (WRMSSE) \\
+\midrule
+ETS                & 0,870 & --        & --        & $+0{,}3$ & $-0{,}7$ \\
+Croston SBA        & 1,077 & $+23{,}8$ & $+3{,}5$  & $-0{,}4$ & $-0{,}5$ \\
+Chronos-2 \ic{}      & 0,826 & $-5{,}0$  & $-2{,}7$  & $-0{,}3$ & $-1{,}0$ \\
+Chronos-2          & 0,823 & $-5{,}4$  & $-3{,}0$  & $-0{,}4$ & $-1{,}3$ \\
+TimesFM 3 \ic{}      & 0,809 & $-7{,}0$  & $-5{,}3$  & $-0{,}9$ & $-0{,}8$ \\
+TimesFM 3          & 0,810 & $-6{,}9$  & $-3{,}4$  & $+4{,}4$\,(b) & $-1{,}3$ \\
+TimesFM 2.5 (a)    & 0,800 & $-8{,}1$  & $-6{,}3$  & $+2{,}0$ & $-0{,}7$ \\
+Moirai 2 (a)       & 0,817 & $-6{,}1$  & $-3{,}5$  & $+10{,}0$\,(b) & $-2{,}2$ \\
+Chronos-Bolt (a)   & 0,836 & $-3{,}9$  & $-5{,}1$  & $+0{,}1$ & $-1{,}0$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Apport de la réconciliation (H2, H3)}
+\label{sec:recon}
+
+\paragraph{Avec la médiane.} Sur TourismLarge, MinT réduit le RMSSE des TSFM de 1,0 à 2,0\,\%, autant que celui d'ETS ($-1{,}1$\,\%, différence d'impact non significative), et augmente leur MASE de 2,8 à 3,5\,\%, contre $+0{,}4$\,\% pour ETS (différence d'impact significative dans le temps pour 5 modèles sur 6, test $t$ sur les 12 différences annuelles, Holm). Bottom-Up, neutre pour ETS, augmente leur MASE de 2,8 à 4,4\,\% et celui du total de 49 à 73\,\%. Le mécanisme est celui de la section~\ref{sec:mediane} : MinT remonte des médianes trop basses vers la moyenne, ce qui réduit l'erreur quadratique et augmente l'erreur absolue. Un contrôle sur Chronos-Bolt le confirme : remplacer la médiane par la moyenne des quantiles fait passer le gain de MinT en RMSSE de $-4{,}1$ à $-1{,}8$\,\%.
+
+\paragraph{Avec la règle finale.} La figure~\ref{fig:mint} et le tableau~\ref{tab:tourism} montrent que l'impact de MinT sur les TSFM se réduit à $-0{,}1$ à $-0{,}8$\,\% en RMSSE, moins que pour ETS ($-1{,}1$\,\%), et à $+0{,}4$ à $+1{,}6$\,\% en MASE. Dans le temps, l'effet sur Chronos-2 \ic{} est de $-0{,}08$\,\% en RMSSE ($p=0{,}02$) et de $+0{,}8$\,\% en MASE ($p=0{,}03$). En bootstrap par États, aucun gain de RMSSE n'est significatif pour un TSFM ; en schéma croisé, aucun effet de MinT n'est significatif après Holm, pour aucun modèle, ETS compris ($p=0{,}42$). Bottom-Up devient neutre pour Chronos-2 \ic{} ($-0{,}1$\,\% en MASE) et son coût sur le total ($+7{,}8$\,\% de RMSSE) est inférieur à celui d'ETS ($+14{,}5$\,\%). Chronos-Bolt fait exception : MinT réduit encore son RMSSE de 2,4\,\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_impact_mint_tourism.pdf}
+\caption{TourismLarge : impact de MinT sur l'erreur de chaque modèle, comparé à ses propres prévisions de base, toutes séries, 12 années, en (a) RMSSE et (b) MASE. Cercles : prévision médiane ; carrés : moyenne des quantiles (règle finale). Barres : intervalle percentile à 95\,\% d'un bootstrap qui tire les États en bloc et les années en bloc (5\,000 tirages). Couleur : signe de l'estimation (vert foncé : erreur plus faible, orange : erreur plus forte).}
+\label{fig:mint}
+\end{figure}
+
+Les autres méthodes ne font pas mieux. OLS augmente le MASE de tous les modèles de 11 à 15\,\% (règle médiane). Top-Down à proportions historiques est la plus mauvaise option (MASE 0,91 à 0,92, soit $+20$\,\% par rapport à ETS) ; à proportions des prévisions, il est moins bon que MinT en RMSSE de 1,4 à 2,9\,\% (significatif dans le temps) et dégrade fortement les niveaux par motif, que l'arbre géographique choisi ignore. Contrairement à H3, l'effet de MinT n'est pas concentré au bas : avec la médiane, son coût en MASE se concentre au bas ($+5{,}5$ à $+6{,}1$\,\% pour les TSFM, Région $\times$ Motif), ses gains aux niveaux intermédiaires, et il dégrade le total de 2 à 5\,\% pour tous les modèles.
+
+Sur M5 (tableau~\ref{tab:m5}), MinT est neutre pour les modèles sans panne ($-0{,}9$ à $+0{,}3$\,\% de WRMSSE, ETS compris). Il diverge sur 2 des 60 couples modèle $\times$ fenêtre (Moirai 2 le 4 janvier, TimesFM 3 le 1\textsuperscript{er} février), où il augmente l'erreur de 40 à 50\,\% à tous les niveaux, alors que WLS-var, qui utilise les mêmes résidus sans covariances, reste au niveau de la base. Ni un résidu aberrant (maximum de 5,3 écarts-types, comme les témoins), ni une direction dominante (premier vecteur singulier : 9\,\% de la variance, contre 9 à 11\,\% pour les témoins) n'expliquent la panne ; forcer $\lambda=1$ la supprime. Avec 28 résidus pour 2\,114 séries, la partie hors diagonale de la covariance est mal estimée, sans signe avant-coureur. WLS-struct réduit le WRMSSE de tous les modèles de 0,3 à 2,2\,\%, mais aucun de ces gains n'est significatif, ni dans le temps ni par bootstrap ($p\geq 0{,}19$).
+
+\subsection{Taille des groupes en mode in-context}
+
+Sur TourismLarge (règle médiane), découper les 555 séries en sous-arbres (28 zones, 8 États, 5 motifs) ou en groupes aléatoires de 32 ou 128 séries modifie le MASE de Chronos-2 \ic{} de moins de 1\,\%. La hiérarchie entière en une entrée reste la meilleure (de 0,3 à 0,6\,\% devant les petits groupes, significatif dans le temps), et des groupes aléatoires font aussi bien que des sous-arbres de même taille. L'incohérence (14,1 à 15,2\,\%) et l'impact de MinT ne dépendent pas du regroupement. Le mode in-context propage en revanche les anomalies : sans nettoyage, un pic isolé de décembre 2013 (multiplié par environ 10 sur deux séries) dégrade le MASE de 2014 de 12 à 16\,\% quel que soit le groupe, contre 6,9\,\% en série par série et 4,0\,\% pour ETS.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Retour sur les hypothèses.} H1 (incohérence comparable à ETS) n'est pas confirmée dans un sens unique : les TSFM sont plus cohérents qu'ETS sur TourismLarge et moins sur M5, à condition de prendre la moyenne ; avec la médiane, ils paraissent 1,3 à 1,6 fois plus incohérents qu'ETS sur TourismLarge et environ 10 fois plus sur M5 (32 à 41\,\% contre 3,3\,\%). H2 (MinT aide les TSFM, moins qu'ETS) est compatible avec les estimations de la règle finale sur TourismLarge (impact en RMSSE de $-0{,}1$ à $-0{,}8$\,\% contre $-1{,}1$\,\%), mais aucun de ces effets n'est établi sous le schéma de bootstrap le plus prudent, et MinT est neutre sur M5. H3 est rejetée. H4 n'a pas été testée.
+
+\paragraph{Ce que corrigeait la réconciliation.} Avec la prévision médiane, une part importante de l'apport apparent de MinT aux TSFM consiste à corriger un biais créé par le choix de la prévision ponctuelle, et non à combiner une information supplémentaire entre niveaux. Une fois les prévisions de base centrées sur la moyenne, la question « la réconciliation apporte-t-elle encore un gain ? » reçoit une réponse faible sur TourismLarge et nulle sur M5. Le choix du modèle de base pèse davantage que celui de la méthode : 2 à 3\,\% d'écart entre les meilleurs TSFM et ETS sur TourismLarge, contre moins de 1\,\% d'impact de MinT sur ces modèles.
+
+\paragraph{Robustesse des conclusions.} Plusieurs conclusions intermédiaires n'ont pas survécu aux corrections successives. Sur 4 origines, l'avance de Chronos-2 sur ETS en MASE n'était établie qu'entre séries ; sur 12 origines, elle l'était aussi dans le temps ($-5{,}4$\,\%, $p=0{,}003$) et résistait au bootstrap croisé ($p=0{,}008$) ; avec la moyenne, elle tombe à $-2{,}2$\,\% et ne résiste plus au schéma croisé, tandis que l'écart en RMSSE, nul avec la médiane, devient le résultat le plus robuste. La robustesse statistique ne protège donc pas d'un choix de méthode fait en amont. De même, les tests qui traitent les séries comme indépendantes surestiment la significativité : sur M5, « les TSFM battent ETS en WRMSSE » passe de $p<0{,}001$ (séries une à une) à aucun résultat significatif en croisé. Le nettoyage des pics doit enfin être appliqué à tous les modèles : appliqué au seul Chronos-2, il gonflait son avance sur ETS de 2\,\% à 6\,\% sur 4 origines.
+
+\paragraph{Recommandations pratiques.} (i) Évaluer et réconcilier des prévisions de moyenne, et vérifier le rapport entre la somme du bas et le total avant toute réconciliation, en particulier sur des données intermittentes ou avec une grille de quantiles tronquée. (ii) Rapporter MASE et RMSSE côte à côte, la règle de prévision ponctuelle favorisant l'une ou l'autre. (iii) Prendre comme unités statistiques des fenêtres de test en blocs et des sous-arbres, plutôt que des séries. (iv) Sur une grande hiérarchie avec peu de résidus, préférer WLS à MinT à covariance pleine ou de rang faible.
+
+\section{Limites}
+\label{sec:limites}
+
+Seuls deux jeux de données sont étudiés, et M5 l'est sur un sous-échantillon de 20 articles par rayon. Les modèles ne sont évalués qu'en prévision ponctuelle : ni le CRPS, ni la réconciliation probabiliste \citep{panagiotelis2023}, ni ERM n'ont été évalués. La queue exponentielle est une correction ad hoc ; sur TourismLarge, elle réduit l'incohérence des trois modèles concernés mais augmente leur MASE de 1 à 2\,\% sans gain en RMSSE, et elle n'est conservée que pour appliquer une règle unique aux deux jeux. TourismLarge figure probablement dans les corpus de pré-entraînement de certains modèles : l'avance plus forte des TSFM sur les années anciennes avec la médiane peut refléter un historique plus court pour ETS ou une contamination, que ces expériences ne départagent pas, même si l'aplatissement du profil avec la moyenne affaiblit la seconde explication. Avec 6 fenêtres, les tests temporels sur M5 ont peu de puissance. Les résidus de backtest des TSFM (28 à 36 pas) sont courts pour estimer une covariance. Les runs antérieurs à l'ajout du suivi d'environnement ne disposent pas d'un enregistrement des versions logicielles et des poids des modèles.
+
+\section{Conclusion}
+
+Sur TourismLarge et M5, les modèles de fondation zero-shot ne produisent pas de prévisions cohérentes par construction, mais leur incohérence est du même ordre que celle d'ETS, voire plus faible, dès lors que la prévision ponctuelle est la moyenne de leur loi prédictive et non la médiane renvoyée par défaut. Dans ce cas, la réconciliation a posteriori n'a plus d'effet établi sur eux, alors qu'avec la médiane elle semblait apporter 1 à 2\,\% de RMSSE au prix de 3\,\% de MASE. Les deux modèles in-context, Chronos-2 et TimesFM 3, battent ETS de 2 à 3\,\% sur TourismLarge, de façon robuste à la dépendance entre séries en RMSSE. Les suites naturelles sont l'évaluation probabiliste (CRPS, réconciliation d'échantillons), l'ajout d'ERM et de jeux de données supplémentaires, et une estimation plus stable de la covariance de MinT par un backtest plus long.
+
+\paragraph{Reproductibilité.} Code, configurations (\texttt{configs/tourism\_mean\_tail.yaml}, \texttt{configs/m5\_mean\_tail.yaml}, etc.), résultats agrégés et script des figures sont disponibles dans le dépôt du projet ; les chiffres de cet article correspondent à l'état du dépôt à la PR \#30. Les TSFM ont été exécutés sur GPU (T4 et L4, Google Colab), les tests sur CPU depuis le cache des prévisions.
+
+\paragraph{Remerciements.} Le code, les analyses et la rédaction ont été réalisés avec l'aide d'un assistant d'IA (Claude, Anthropic), sous la direction et la vérification de l'auteur.
+
+\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{1pt}
+\bibitem[Aksu et~al.(2024)]{aksu2024gifteval} T.~Aksu et~al. GIFT-Eval: A benchmark for general time series forecasting model evaluation. \emph{arXiv:2410.10393}, 2024.
+\bibitem[Ansari et~al.(2024)]{ansari2024chronos} A.~F. Ansari et~al. Chronos: Learning the language of time series. \emph{Transactions on Machine Learning Research}, 2024.
+\bibitem[Ansari et~al.(2025)]{ansari2025chronos2} A.~F. Ansari et~al. Chronos-2: From univariate to universal forecasting. \emph{arXiv:2510.15821}, 2025.
+\bibitem[Ansari et~al.(2026)]{ansari2026chronos2} A.~F. Ansari et~al. Chronos-2: A foundation model for multivariate time series forecasting. \emph{arXiv:2610.41956}, 2026.
+\bibitem[Athanasopoulos et~al.(2009)]{athanasopoulos2009} G.~Athanasopoulos, R.~A. Ahmed, R.~J. Hyndman. Hierarchical forecasts for Australian domestic tourism. \emph{International Journal of Forecasting}, 25(1):146--166, 2009.
+\bibitem[Athanasopoulos et~al.(2024)]{athanasopoulos2024} G.~Athanasopoulos, R.~J. Hyndman, N.~Kourentzes, A.~Panagiotelis. Forecast reconciliation: A review. \emph{International Journal of Forecasting}, 40(2):430--456, 2024.
+\bibitem[Ben~Taieb et Koo(2019)]{bentaieb2019} S.~Ben~Taieb, B.~Koo. Regularized regression for hierarchical forecasting without unbiasedness conditions. \emph{KDD}, 2019.
+\bibitem[Cristian et~al.(2025)]{cristian2025core} R.~Cristian, P.~Harsha, G.~Perakis, B.~Quanz. CoRe: Coherency regularization for hierarchical time series. \emph{arXiv:2502.15983}, 2025.
+\bibitem[Das et~al.(2024)]{das2024timesfm} A.~Das, W.~Kong, R.~Sen, Y.~Zhou. A decoder-only foundation model for time-series forecasting. \emph{ICML}, 2024.
+\bibitem[Hyndman et~al.(2011)]{hyndman2011} R.~J. Hyndman, R.~A. Ahmed, G.~Athanasopoulos, H.~L. Shang. Optimal combination forecasts for hierarchical time series. \emph{Computational Statistics \& Data Analysis}, 55(9):2579--2589, 2011.
+\bibitem[Owen(2007)]{owen2007} A.~B. Owen. The pigeonhole bootstrap. \emph{The Annals of Applied Statistics}, 1(2):386--411, 2007.
+\bibitem[Panagiotelis et~al.(2021)]{panagiotelis2021} A.~Panagiotelis, G.~Athanasopoulos, P.~Gamakumara, R.~J. Hyndman. Forecast reconciliation: A geometric view with new insights on bias correction. \emph{International Journal of Forecasting}, 37(1):343--359, 2021.
+\bibitem[Panagiotelis et~al.(2023)]{panagiotelis2023} A.~Panagiotelis, P.~Gamakumara, G.~Athanasopoulos, R.~J. Hyndman. Probabilistic forecast reconciliation: Properties, evaluation and score optimisation. \emph{European Journal of Operational Research}, 306(2):693--706, 2023.
+\bibitem[Rangapuram et~al.(2021)]{rangapuram2021} S.~S. Rangapuram et~al. End-to-end learning of coherent probabilistic forecasts for hierarchical time series. \emph{ICML}, 2021.
+\bibitem[Wickramasuriya et~al.(2019)]{wickramasuriya2019} S.~L. Wickramasuriya, G.~Athanasopoulos, R.~J. Hyndman. Optimal forecast reconciliation for hierarchical and grouped time series through trace minimization. \emph{Journal of the American Statistical Association}, 114(526):804--819, 2019.
+\bibitem[Woo et~al.(2024)]{woo2024moirai} G.~Woo et~al. Unified training of universal time series forecasting transformers. \emph{ICML}, 2024.
+\end{thebibliography}
+
+\end{document}
