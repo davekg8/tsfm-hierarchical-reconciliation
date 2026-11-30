@@ -2,7 +2,7 @@
 
 Ce document situe notre question par rapport à deux littératures qui se sont peu croisées jusqu'ici : la **réconciliation de prévisions hiérarchiques** et les **modèles de fondation pour séries temporelles** (TSFM). Il se termine par une liste de lecture priorisée et par le positionnement du projet.
 
-> Recherche bibliographique arrêtée au 24 novembre 2026. Les points marqués **(à vérifier)** n'ont pas été lus dans le texte intégral.
+> Recherche bibliographique arrêtée au 24 novembre 2026, vérifiée et complétée le 30 novembre 2026 (fichier BibTeX associé : `paper/references.bib`). Les points marqués **(à vérifier)** n'ont pas été lus dans le texte intégral.
 
 ---
 
@@ -42,11 +42,12 @@ Hors périmètre pour l'instant, mais pertinent en phase 5 si l'on compare des T
 - Panagiotelis, Gamakumara, Athanasopoulos & Hyndman (2023) : définition rigoureuse de la cohérence probabiliste, propriétés des projections, optimisation directe de l'energy score. **Article de référence pour H4.**
 - Wickramasuriya (2024) : réconciliation probabiliste dans le cadre gaussien.
 - Évaluation : CRPS par série ne suffit pas, il faut aussi un score multivarié (energy score, variogram score), voir Panagiotelis et al. (2023).
+- **Non-additivité des quantiles et choix de la prévision ponctuelle** : Kolassa (2020, 2023) et Gneiting (2011) rappellent que la médiane minimise le MAE mais ne s'additionne pas sur une hiérarchie, contrairement à la moyenne. Hu & Kang (2026, `arXiv:2609.15167`) formalisent cet écart entre cohérence de la distribution, des quantiles marginaux et des décisions, avec une illustration sur le tourisme australien (renversement de classements moyenne vs quantile selon la perte) — directement lié à notre analyse du piège médiane/moyenne (§6.1 du preprint).
 
 ### 1.6 Synthèses et outils
 
 - **Revue** : Athanasopoulos, Hyndman, Kourentzes & Panagiotelis (2024), *Forecast reconciliation: A review*, IJF 40(2), 430-456. Point d'entrée à lire en premier.
-- **Logiciels** : `hierarchicalforecast` (Olivares et al., 2022, Nixtla), contre lequel nos implémentations sont testées ; `fable`/`hts` en R ; `FoReco` (Girolimetto & Di Fonzo) pour le croisé.
+- **Logiciels** : `hierarchicalforecast` (Olivares et al., 2022/2024, Nixtla), contre lequel nos implémentations sont testées ; `fable`/`hts` en R ; `FoReco` (Girolimetto & Di Fonzo) pour le croisé.
 
 ---
 
@@ -56,7 +57,7 @@ Une seconde famille intègre la contrainte dans l'apprentissage d'un réseau au 
 
 - **HierE2E** — Rangapuram et al. (2021, ICML) : projection différentiable sur l'espace cohérent dans la dernière couche d'un DeepVAR ; cohérence exacte par construction.
 - **SHARQ** — Han et al. (2021, AISTATS) : quantiles réconciliés par régularisation.
-- **PROFHiT** — Kamarthi et al. (2022, arXiv) : cohérence probabiliste souple, robuste aux séries manquantes.
+- **PROFHiT** — Kamarthi et al. (2022/2023, KDD 2023, `arXiv:2206.07940`) : cohérence probabiliste souple, robuste aux séries manquantes.
 - **DPMN** — Olivares et al. (2024, IJF) : mélanges de Poisson cohérents pour données de comptage (pertinent pour M5).
 - **CoRe** — Cristian, Harsha, Perakis & Quanz (2025, arXiv 2502.15983) : pénalité de cohérence sur la dernière couche linéaire, testée sur Traffic, Labour et Tourism-Large, y compris avec 20 % de séries du bas supprimées.
 - Apprentissage automatique pour la réconciliation : Spiliotis et al. (2021), réconciliation non linéaire par arbres de régression.
@@ -72,17 +73,19 @@ Leçon pour nous : ces méthodes montrent qu'un modèle **qui voit toute la hié
 | Modèle | Référence | Remarque pour notre projet |
 |---|---|---|
 | Chronos / Chronos-Bolt | Ansari et al. (2024, TMLR) | Tokenisation par quantification, sortie probabiliste par échantillons (Chronos) ou quantiles (Bolt). Base de notre phase 1. |
-| TimesFM (1.0 → 2.5) | Das et al. (2024, ICML) | Décodeur pur, patchs ; quantiles en tête de sortie. |
-| Lag-Llama | Rasul et al. (2023, arXiv) | Décodeur probabiliste à lags ; souvent dépassé dans les benchmarks récents. |
-| TimeGPT-1 | Garza & Mergenthaler-Canseco (2023, arXiv) | Fermé, accès par API ; Nixtla l'interface directement avec `hierarchicalforecast`. |
-| TiRex | Auer et al. (2025, arXiv) | xLSTM, fort sur GIFT-Eval ; candidat à ajouter. |
+| TimesFM (1.0 → 2.5) | Das et al. (2024, ICML) | Décodeur pur, patchs ; quantiles `0.1…0.9` en tête de sortie. |
+| Moirai 2.0 | Liu et al. (2025/2026, `arXiv:2511.11698`) | Décodeur pur, patch unique, perte quantile (`0.1…0.9`), **univarié** (contrairement à Moirai 1.0). Évalué sur TourismLarge et M5. |
+| Lag-Llama | Rasul et al. (2023/2024, `arXiv:2310.08278`) | Décodeur probabiliste à lags ; souvent dépassé dans les benchmarks récents. |
+| TimeGPT-1 | Garza, Challu & Mergenthaler-Canseco (2023/2024, `arXiv:2310.03589`) | Fermé, accès par API ; Nixtla l'interface directement avec `hierarchicalforecast`. |
+| TiRex | Auer et al. (2025, `arXiv:2505.23719`) | xLSTM, fort sur GIFT-Eval ; candidat à ajouter. |
 
 Appliqués série par série, ces modèles n'ont **aucun mécanisme** pour respecter les contraintes d'agrégation : l'incohérence est attendue (H1). La question ouverte est son ampleur relative à ETS/ARIMA.
 
 ### 3.2 Modèles multivariés ou « in-context »
 
-- **Moirai** — Woo et al. (2024, ICML) : attention « any-variate » qui aplatit les variables ; coût mémoire quadratique en nombre de séries.
-- **Toto** — Cohen et al. (2024/2025, Datadog) : attention alternée temps / variables, entraîné sur des métriques d'observabilité.
+- **Moirai 1.0** — Woo et al. (2024, ICML) : encodeur masqué, attention « any-variate » qui aplatit les variables ; coût mémoire quadratique en nombre de séries (remplacé par Moirai 2.0, univarié, voir §3.1).
+- **Toto** — Cohen et al. (2025, `arXiv:2505.14766`, Datadog) : attention alternée temps / variables, entraîné sur des métriques d'observabilité.
+- **TimesFM 3.0** — Jain & Sen (août 2026, Google Research Blog ; `google/timesfm-3.0-pytorch`) : 330 M de paramètres, décodeur avec attention alternée temps / variables, décodage non-autorégressif en une passe, grille `0.1…0.9` ; pas de papier arXiv dédié à date. Évalué en mode série par série et in-context sur TourismLarge et M5.
 - **Chronos-2** — Ansari et al. (2025, arXiv 2510.15821, rapport technique) : 120 M de paramètres, encodeur seul, **attention de groupe** qui agrège l'information entre séries d'un même groupe à chaque patch, coût linéaire en nombre de séries. Permet un apprentissage in-context entre séries liées sans réentraînement.
 - **Chronos-2, version étendue** — Ansari et al. (2026, arXiv 2610.41956), §6.5 et annexe A.8, lus dans le texte intégral (v1, 30 oct. 2026) :
   - **Jeux** : Tourism-Q (89 séries, 4 niveaux, trimestriel, 1998-2006, H = 8) et Tourism-M (555 séries dont 304 au bas, 8 niveaux, croisement géographie × motif, mensuel, 1998-2016, 228 observations, H = 12). **Tourism-M est notre TourismLarge.** Une seule fenêtre de test (les 12 derniers mois d'après les longueurs données, donc 2016 ; le texte ne le dit pas explicitement).
@@ -92,7 +95,7 @@ Appliqués série par série, ces modèles n'ont **aucun mécanisme** pour respe
   - **Guide d'utilisation (annexe A.9)** : pré-entraînement avec des groupes d'au plus 32 séries ; bénéfices du cross-learning observés jusqu'à environ 256 séries, au-delà les auteurs recommandent des sous-groupes ou un fine-tuning. Leur propre expérience Tourism-M (555 séries) dépasse cette limite.
   - **Notre reproduction** (TourismLarge, Chronos-2 zero-shot sur CPU, leur métrique, 2026-11-26) : Chronos-2 (U) avec la médiane q0,5 donne **15,2 %** sur 2016, exactement leur chiffre. *Déduction* : leurs « mean forecasts » sont la sortie `mean` de `predict_quantiles`, qui dans la bibliothèque chronos est **la médiane** (commentaire du code : « the median is returned as the mean here »). En revanche leur 4,4 % pour l'ICL **n'est pas reproduit** : nous obtenons 16,4 % avec un groupe de 555, et 16 à 18 % avec `cross_learning` par lots de 100 ou 256, dans trois ordres de séries différents. Sur 12 origines (2005-2016), l'ICL avec médiane ne réduit pas l'incohérence (15,0 % contre 14,5 % en U). Avec la moyenne des déciles q0,1…q0,9, l'incohérence tombe à 7,2 % (U) et 6,2 % (ICL) en moyenne sur 12 origines, 8,2 % et 7,0 % sur 2016 : l'ICL aide un peu, sans atteindre 4,4 %. L'écart restant tient à quelque chose que le papier ne décrit pas (version des poids, prétraitement, prévision ponctuelle retenue pour les agrégats) : à signaler comme non reproduit, sans le présenter comme une erreur du papier.
 
-Ce dernier travail est le plus proche du nôtre et doit être lu en priorité (voir §5).
+Ce dernier travail reste le point de comparaison le plus direct pour notre étude (voir §4.1 et §5).
 
 ### 3.3 Benchmarks et regards critiques
 
@@ -143,29 +146,35 @@ Résultats possibles, tous publiables :
 
 ## 6. Liste de lecture priorisée
 
-**Priorité 1 — à lire avant la phase 3**
+**Priorité 1 — socle principal**
 
 - [ ] Athanasopoulos, Hyndman, Kourentzes & Panagiotelis (2024). *Forecast reconciliation: A review.* IJF 40(2), 430-456. https://ideas.repec.org/a/eee/intfor/v40y2024i2p430-456.html
 - [ ] Wickramasuriya, Athanasopoulos & Hyndman (2019). *Optimal forecast reconciliation for hierarchical and grouped time series through trace minimization.* JASA 114(526), 804-819.
-- [ ] Ansari et al. (2026). *Chronos-2: A foundation model for multivariate time series forecasting.* arXiv 2610.41956, §6.5 en particulier. https://arxiv.org/abs/2610.41956
+- [x] Ansari et al. (2026). *Chronos-2: A foundation model for multivariate time series forecasting.* arXiv 2610.41956, §6.5 et annexe A.8 lus le 26/11. https://arxiv.org/abs/2610.41956
 - [ ] Ansari et al. (2025). *Chronos-2: From univariate to universal forecasting.* arXiv 2510.15821. https://arxiv.org/abs/2510.15821
 - [ ] Panagiotelis, Gamakumara, Athanasopoulos & Hyndman (2023). *Probabilistic forecast reconciliation: Properties, evaluation and score optimisation.* EJOR 306(2), 693-706.
 
-**Priorité 2 — pendant les phases 3-4**
+**Priorité 2 — modèles évalués et méthodes centrales**
 
 - [ ] Hyndman, Ahmed, Athanasopoulos & Shang (2011). *Optimal combination forecasts for hierarchical time series.* CSDA 55(9), 2579-2589.
-- [ ] Ben Taieb & Koo (2019). *Regularized regression for hierarchical forecasting without unbiasedness conditions.* KDD.
+- [ ] Ben Taieb & Koo (2019). *Regularized regression for hierarchical forecasting without unbiasedness conditions.* KDD, 1337-1347.
 - [ ] Panagiotelis, Athanasopoulos, Gamakumara & Hyndman (2021). *Forecast reconciliation: A geometric view with new insights on bias correction.* IJF 37(1), 343-359.
-- [ ] Rangapuram et al. (2021). *End-to-end learning of coherent probabilistic forecasts for hierarchical time series.* ICML.
-- [ ] Olivares et al. (2022). *HierarchicalForecast: A reference framework for hierarchical forecasting in Python.* arXiv 2207.03517.
-- [ ] Ansari et al. (2024). *Chronos: Learning the language of time series.* TMLR.
-- [ ] Das, Kong, Sen & Zhou (2024). *A decoder-only foundation model for time-series forecasting.* ICML.
-- [ ] Woo et al. (2024). *Unified training of universal time series forecasting transformers.* ICML.
+- [ ] Rangapuram et al. (2021). *End-to-end learning of coherent probabilistic forecasts for hierarchical time series.* ICML (PMLR 139), 8832-8843.
+- [ ] Olivares et al. (2022/2024). *HierarchicalForecast: A reference framework for hierarchical forecasting.* arXiv 2207.03517 (v1 2022 « …in Python » ; v6 oct. 2024).
+- [ ] Ansari et al. (2024). *Chronos: Learning the language of time series.* TMLR (arXiv 2403.07815).
+- [ ] Das, Kong, Sen & Zhou (2024). *A decoder-only foundation model for time-series forecasting.* ICML (PMLR 235), 10148-10167.
+- [ ] Jain & Sen (2026). *TimesFM-3: A zero-shot foundation model for multivariate forecasting.* Google Research Blog, août 2026 (`google/timesfm-3.0-pytorch`). https://research.google/blog/timesfm-3-a-zero-shot-foundation-model-for-multivariate-forecasting/
+- [ ] Liu et al. (2025/2026). *Moirai 2.0: When Less Is More for Time Series Forecasting.* arXiv 2511.11698 (v1 nov. 2025 ; v3 fév. 2026). https://arxiv.org/abs/2511.11698
+- [ ] Woo et al. (2024). *Unified training of universal time series forecasting transformers.* ICML (PMLR 235), 53140-53164 (Moirai 1.0).
 
-**Priorité 3 — pour la discussion et la phase 5**
+**Priorité 3 — discussion, piège médiane/moyenne et travaux connexes**
 
+- [ ] Hu & Kang (2026). *Coherence is not enough: Aggregation constraints across predictive distributions, forecasts and decisions.* arXiv 2609.15167. https://arxiv.org/abs/2609.15167
+- [ ] Kolassa (2023). *Do we want coherent hierarchical forecasts, or minimal MAPEs or MAEs? (We won't get both!).* IJF 39(4), 1512-1517.
+- [ ] Kolassa (2020). *Why the "best" point forecast depends on the error or accuracy measure.* IJF 36(1), 208-211.
+- [ ] Gneiting (2011). *Making and evaluating point forecasts.* JASA 106(494), 746-762.
 - [ ] Cristian, Harsha, Perakis & Quanz (2025). *CoRe: Coherency regularization for hierarchical time series.* arXiv 2502.15983.
-- [ ] Aikawa et al. (2025). *Hierarchical time series forecasting with robust reconciliation.* arXiv 2510.20383.
+- [ ] Aikawa et al. (2025/2026). *Hierarchical time series forecasting with robust reconciliation.* arXiv 2510.20383 (v1 oct. 2025 ; v2 fév. 2026).
 - [ ] Pinheiro, Bulhões, Hyndman & Canas Rodrigues (2026). *Multivariate reconciliation for hierarchical time series.* arXiv 2605.17920.
 - [ ] Athanasopoulos, Ahmed & Hyndman (2009). *Hierarchical forecasts for Australian domestic tourism.* IJF 25(1), 146-166.
 - [ ] Athanasopoulos, Hyndman, Kourentzes & Petropoulos (2017). *Forecasting with temporal hierarchies.* EJOR 262(1), 60-74.
@@ -174,9 +183,14 @@ Résultats possibles, tous publiables :
 - [ ] Olivares et al. (2024). *Probabilistic hierarchical forecasting with deep Poisson mixtures.* IJF 40(2), 470-489.
 - [ ] Karaouli et al. (2025). *How foundational are foundation models for time series forecasting?* arXiv 2510.00742.
 - [ ] Aksu et al. (2024). *GIFT-Eval: A benchmark for general time series forecasting model evaluation.* arXiv 2410.10393.
-- [ ] Rasul et al. (2023). *Lag-Llama: Towards foundation models for probabilistic time series forecasting.* arXiv 2310.08278.
-- [ ] Garza & Mergenthaler-Canseco (2023). *TimeGPT-1.* arXiv 2310.03589.
+- [ ] Shchur et al. (2025). *fev-bench: A realistic benchmark for time series forecasting.* arXiv 2509.26468.
+- [ ] Rasul et al. (2023/2024). *Lag-Llama: Towards foundation models for probabilistic time series forecasting.* arXiv 2310.08278 (v3 fév. 2024).
+- [ ] Garza, Challu & Mergenthaler-Canseco (2023/2024). *TimeGPT-1.* arXiv 2310.03589 (v3 mai 2024).
 - [ ] Gross & Sohl (1990). *Disaggregation methods to expedite product line forecasting.* Journal of Forecasting 9(3), 233-254.
+
+**Références méthodologiques incluses dans `paper/references.bib`**
+
+- Schäfer & Strimmer (2005, *Stat. Appl. Genet. Mol. Biol.* 4(1), 1-32) · Owen (2007, *Ann. Appl. Stat.* 1(2), 386-411) · Diebold & Mariano (1995, *JBES* 13(3), 253-263) · Harvey, Leybourne & Newbold (1997, *IJF* 13(2), 281-291) · Holm (1979, *Scand. J. Stat.* 6(2), 65-70) · Demšar (2006, *JMLR* 7, 1-30) · Koning et al. (2005, *IJF* 21(3), 397-409) · Hyndman & Koehler (2006, *IJF* 22(4), 679-688) · Makridakis, Spiliotis & Assimakopoulos (2022, *IJF* 38(4), 1346-1364) · Syntetos & Boylan (2005, *IJF* 21(2), 303-314).
 
 ---
 
