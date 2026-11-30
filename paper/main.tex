@@ -1,0 +1,561 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\title{\textbf{Do Time Series Foundation Models Still Need Forecast Reconciliation?\\A Zero-Shot Evaluation on Hierarchical Data}}
+
+\author{
+  David Egbakou\\
+  CY Tech, CY Cergy Paris Universit\'{e}\\
+  \texttt{davidegbakou@gmail.com}
+}
+
+\date{November 30, 2026 \\ \small\emph{Working draft --- not yet peer reviewed}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Hierarchical time series forecasting requires predictions that satisfy linear aggregation constraints across organizational, geographic, or product levels. Classical workflows produce base forecasts independently and enforce coherence post hoc through projection methods such as Minimum Trace (MinT) reconciliation, which often also improves accuracy for statistical models. Zero-shot Time Series Foundation Models (TSFMs)---including recent multivariate in-context architectures that observe an entire hierarchy simultaneously---challenge this paradigm: are their forecasts naturally closer to coherence, and does post-hoc reconciliation still improve their accuracy?
+
+We present a systematic zero-shot evaluation of seven TSFM configurations (Chronos-Bolt, Chronos-2 univariate and in-context, TimesFM~2.5, TimesFM~3.0 univariate and in-context, and Moirai~2.0) against AutoETS and Croston~SBA across six reconciliation methods (Bottom-Up, OLS, WLS-struct, WLS-var, MinT-shrink, and three Top-Down variants) on two contrasting hierarchies: \textsc{TourismLarge} (555 smooth monthly series, 12 non-overlapping annual test origins) and an M5 retail subsample (2,114 intermittent daily series, 6 rolling 28-day test windows). Inference accounts for both temporal and cross-sectional hierarchical dependence via block Diebold--Mariano tests, subtree cluster bootstrap, and two-way crossed (pigeonhole) bootstrap with Holm multiplicity control.
+
+Our study yields four main findings. First, \emph{point-forecast extraction is a decisive methodological pitfall}: returning the default median of TSFM predictive distributions (including the \texttt{mean} field of the Chronos API) induces severe downward bias in bottom-level sums on skewed or intermittent data, reversing incoherence rankings, breaking Bottom-Up (+47--69\% Total RMSSE on \textsc{TourismLarge}; +133--208\% on M5), and fabricating most of MinT's apparent RMSSE gains. Even integrating a truncated 0.1--0.9 quantile grid leaves a 12--16\% bottom-sum shortfall on M5, which we mitigate via exponential tail extrapolation and a simple pre-reconciliation diagnostic (bottom-sum-to-total ratio). Second, under unbiased mean forecasts, zero-shot TSFMs are \emph{not} coherent by construction---even in-context---yet are more coherent than ETS on \textsc{TourismLarge} (4.9--7.8\% vs.\ 9.5\%) and less coherent on M5 (6.0--9.0\% vs.\ 3.7\%). Third, once point-forecast bias is removed, post-hoc reconciliation yields \emph{no statistically established accuracy gain} for any TSFM on either dataset (MinT: $-0.1\%$ to $-0.8\%$ RMSSE on \textsc{TourismLarge}, neutral on M5, with low-rank MinT suffering unpredictable blowups on 2/60 M5 cells when only 28 one-step residuals are available); reconciliation remains valuable primarily as a nearly zero-cost mechanism to enforce coherence. Fourth, the two in-context TSFMs (Chronos-2 and TimesFM~3.0) outperform ETS on \textsc{TourismLarge} by 2--3\% robustly under crossed bootstrap, and we partially reproduce the sole published TSFM coherence benchmark (\citealp{ansari2026chronos2ext}, \S6.5), matching its 15.2\% univariate incoherence under the median while not reproducing its 4.4\% in-context figure.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Hierarchical time series; Forecast reconciliation; Time series foundation models; Zero-shot forecasting; In-context learning; Point-forecast elicitation; MinT.
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Operational planning in supply chain, energy, retail, and tourism relies on forecasts produced at multiple levels of aggregation---for instance, individual products in a store, regional totals, and national volume. Because downstream decisions (inventory allocation, capacity planning, budgeting) require disaggregate forecasts to add up to aggregate targets, \emph{coherence} is a hard practical constraint. Generating forecasts independently for every series violates this constraint, motivating a rich literature on post-hoc \emph{forecast reconciliation} \citep{hyndman2011optimal,wickramasuriya2019mint,athanasopoulos2024review}. For local statistical models such as exponential smoothing (ETS) and ARIMA, optimal linear projections---especially Minimum Trace (MinT) shrinkage---not only restore coherence but frequently improve point forecast accuracy by pooling cross-level information.
+
+Recently, pretrained \emph{Time Series Foundation Models} (TSFMs) such as Chronos \citep{ansari2024chronos}, TimesFM \citep{das2024timesfm}, Moirai \citep{woo2024moirai,liu2025moirai2}, Chronos-2 \citep{ansari2025chronos2,ansari2026chronos2ext}, and TimesFM~3.0 \citep{jain2026timesfm3} have reshaped applied forecasting. Applied zero-shot, these models require no per-series parameter estimation and transfer global temporal representations learned across billions of observations. Even more directly relevant to hierarchies, newer architectures (Chronos-2 and TimesFM~3.0) support \emph{multivariate in-context} inference: multiple related time series can be passed jointly so that cross-series attention layers exchange information across levels without task-specific training.
+
+Despite rapid progress in both fields, their intersection remains largely unexplored. TSFM benchmarks such as GIFT-Eval \citep{aksu2024gifteval} and fev-bench \citep{shchur2025fevbench} do not evaluate hierarchical coherence or per-level accuracy, while reconciliation studies still rely predominantly on statistical or dataset-trained neural baselines. To our knowledge, the sole published evaluation of TSFM coherence is Section~6.5 of the extended Chronos-2 manuscript \citep{ansari2026chronos2ext}, which examines one model on a single test window of Australian Tourism and applies only Bottom-Up reconciliation.
+
+This paper investigates a direct, practical question: \emph{do zero-shot Time Series Foundation Models still need hierarchical forecast reconciliation?} We decompose this question into two sub-questions:
+\begin{enumerate}
+  \item \textbf{In-context vs.\ post-hoc coherence:} Does passing an entire hierarchy to a multivariate in-context TSFM (Chronos-2, TimesFM~3.0) yield coherent forecasts or render post-hoc reconciliation redundant?
+  \item \textbf{Model-dependent reconciliation gain:} Measuring reconciliation gain \emph{model by model} (each forecaster compared against its own unreconciled base forecasts, with ETS as the reference baseline for which MinT was developed), does reconciliation still improve TSFM accuracy, and at which levels?
+\end{enumerate}
+
+Our starting hypotheses, formulated before running experiments, were: (\textbf{H1}) zero-shot TSFMs exhibit base incoherence comparable to ETS; (\textbf{H2}) MinT still improves TSFM accuracy, though by less than for ETS; (\textbf{H3}) reconciliation gains concentrate at noisy bottom levels; and (\textbf{H4}) probabilistic reconciliation improves distributional scores (deferred to future work; see Section~\ref{sec:limitations}).
+
+\paragraph{Contributions.} Our work makes six contributions:
+\begin{enumerate}
+  \item \textbf{Systematic zero-shot evaluation across two opposite hierarchies.} We evaluate seven zero-shot TSFM configurations alongside AutoETS, Croston~SBA, and Seasonal Naive across six reconciliation methods (and three Top-Down variants) on \textsc{TourismLarge} (555 smooth monthly series, 12 annual origins) and an M5 Walmart subsample (2,114 intermittent daily series, 6 rolling windows), using dependence-aware inference (block Diebold--Mariano, subtree cluster bootstrap, and two-way crossed bootstrap; \citealp{owen2007pigeonhole}).
+  \item \textbf{Model-by-model reconciliation gain.} Rather than comparing only ``reconciled TSFM vs.\ reconciled ETS,'' we isolate each reconciliation method's net effect on each base forecaster and test the difference in gain relative to ETS.
+  \item \textbf{Documentation and resolution of the point-forecast pitfall.} We show that using default TSFM medians---including the \texttt{mean} output of the Chronos library, which returns the median---reverses incoherence verdicts, collapses Bottom-Up, and creates artificial MinT gains. On intermittent data, even integrating a truncated 0.1--0.9 quantile grid leaves a 12--16\% downward bias, which we address with an exponential tail extrapolation and a simple pre-reconciliation diagnostic (bottom-sum-to-total ratio).
+  \item \textbf{Partial reproduction of \citet{ansari2026chronos2ext} (\S6.5).} On \textsc{TourismLarge} (2016 origin), we reproduce their 15.2\% univariate incoherence exactly using the median, but do not reproduce their 4.4\% in-context figure across full-hierarchy or batched configurations.
+  \item \textbf{Transparent reporting of negative results.} We document that Chronos-2 in-context group size matters by less than 1\%, that Top-Down does not substitute for MinT on grouped hierarchies, and that low-rank MinT can fail abruptly (2/60 M5 cells) without diagnostic warning when one-step residuals are scarce relative to hierarchy size.
+  \item \textbf{Open reproducible pipeline.} We release our full Python pipeline with per-origin quantile caching, leakage-free one-step zero-shot backtest residuals, low-rank MinT, and dependence-aware testing scripts.\footnote{Repository: \texttt{tsfm-hierarchical-reconciliation} (to be made public upon submission).}
+\end{enumerate}
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Classical and Probabilistic Forecast Reconciliation}
+For a hierarchy of $n$ series with $m$ bottom-level series satisfying $\mathbf{y}_t = \mathbf{S}\mathbf{b}_t$, independent base forecasts $\hat{\mathbf{y}}$ are generally incoherent ($\hat{\mathbf{y}} \notin \operatorname{span}(\mathbf{S})$). Single-level methods enforce coherence either by summing bottom-level forecasts (Bottom-Up; \citealp{dunn1976aggregate}) or disaggregating a top-level forecast using historical proportions \citep{gross1990disaggregation} or forecast proportions \citep{athanasopoulos2009tourism}. Optimal combination methods instead project all base forecasts linearly via $\tilde{\mathbf{y}} = \mathbf{S}\mathbf{G}\hat{\mathbf{y}}$: OLS \citep{hyndman2011optimal}, structural and variance-scaled WLS \citep{hyndman2016fast,athanasopoulos2017temporal}, and Minimum Trace (MinT; \citealp{wickramasuriya2019mint}), which minimizes the trace of the reconciled error covariance under unbiasedness using the \citet{schafer2005shrinkage} shrinkage covariance estimator. \citet{panagiotelis2021geometric} frame these methods geometrically as oblique or orthogonal projections onto $\operatorname{span}(\mathbf{S})$, while \citet{bentaieb2019erm} relax unbiasedness via Empirical Risk Minimization (ERM)---a property especially relevant when base models may be biased, as in zero-shot forecasting. Recent extensions cover robust covariance uncertainty \citep{aikawa2025robust}, multivariate hierarchies \citep{pinheiro2026multivariate}, non-negativity \citep{wickramasuriya2020nonnegative}, and cross-temporal coherence \citep{kourentzes2019crosstemporal,difonzo2023crosstemporal}. Probabilistic reconciliation extends coherence to full predictive distributions via sample reordering, copulas, Gaussian projections, or score optimization \citep{bentaieb2017coherent,jeon2019probabilistic,bentaieb2021hierarchical,panagiotelis2023probabilistic,wickramasuriya2024gaussian}; see \citet{athanasopoulos2024review} for a comprehensive review and \citet{olivares2022hierarchicalforecast} for the Python \texttt{HierarchicalForecast} framework.
+
+Crucially for our findings, \citet{gneiting2011making} and \citet{kolassa2020best,kolassa2023coherent} emphasize that the optimal point forecast depends on the evaluation loss---the median minimizes absolute error (MAE/MASE) while the mean minimizes squared error (RMSE/RMSSE)---and that marginal quantiles do not add up across a hierarchy. Concurrently with our study, \citet{hu2026coherence} formalize this non-commutation between distributional coherence, marginal quantile extraction, and downstream decisions on Australian Tourism, demonstrating ranking reversals between mean- and quantile-based forecasts across loss functions.
+
+\subsection{End-to-End Coherent Learning}
+A second line of work embeds aggregation constraints inside neural architectures trained directly on the target hierarchy: HierE2E appends a differentiable coherent projection layer \citep{rangapuram2021hiere2e}; SHARQ \citep{han2021sharq}, PROFHiT \citep{kamarthi2022profhit}, and CoRe \citep{cristian2025core} add coherency penalties; DPMN models count hierarchies with coherent Poisson mixtures \citep{olivares2024dpmn}; and \citet{spiliotis2021mlreconciliation} learn nonlinear tree-based reconciliation maps. These models show that jointly observing a hierarchy can yield coherent forecasts, but they require supervised training on the target hierarchy itself, whereas zero-shot TSFMs never see $\mathbf{S}$ during training.
+
+\subsection{Time Series Foundation Models}
+Univariate TSFMs forecast each series independently: Chronos and Chronos-Bolt \citep{ansari2024chronos} adapt encoder--decoder transformers with tokenized or quantile outputs; TimesFM~1.0--2.5 \citep{das2024timesfm} use patched decoder-only transformers; Moirai~2.0 \citep{liu2025moirai2} replaces Moirai~1.0's masked any-variate encoder \citep{woo2024moirai} with a lightweight univariate decoder-only transformer trained with quantile loss on $\{0.1,\dots,0.9\}$; Lag-Llama \citep{rasul2023lagllama}, TimeGPT-1 \citep{garza2023timegpt}, and TiRex \citep{auer2025tirex} represent additional univariate architectures. Applied series by series, none of these models has any mechanism to enforce aggregation constraints.
+
+Multivariate or in-context TSFMs allow cross-series interaction at inference time: Toto \citep{cohen2025toto} alternates temporal and variate attention for observability metrics; TimesFM~3.0 \citep{jain2026timesfm3} introduces a 330M-parameter decoder with alternating temporal/cross-series attention and single-pass non-autoregressive quantile decoding; and Chronos-2 \citep{ansari2025chronos2,ansari2026chronos2ext} uses a 120M-parameter encoder with group attention enabling zero-shot cross-learning across related series. Critical benchmarks \citep{aksu2024gifteval,shchur2025fevbench,karaouli2025foundational} evaluate general accuracy and out-of-distribution generalization, but omit hierarchical coherence.
+
+\subsection{Closest Prior Work: Chronos-2 Extended (\S6.5)}
+The extended Chronos-2 manuscript \citep{ansari2026chronos2ext}, Section~6.5 and Appendix~A.8, evaluates Chronos-2 univariate (U) and in-context (ICL, all series passed as one group) on \textsc{Tourism-Q} (89 quarterly series) and \textsc{Tourism-M} (555 monthly series---identical to our \textsc{TourismLarge}) over a single test window. Using the relative incoherence metric of \citet{rangapuram2021hiere2e}, they report a drop in mean coherence error from 15.2\% (U) to 4.4\% (ICL) on \textsc{Tourism-M}, followed by probabilistic Bottom-Up reconciliation only, noting that more sophisticated reconciliation methods could be explored. Our study goes beyond this single-model, single-window, Bottom-Up-only result by testing seven TSFMs across two contrasting datasets, 12 and 6 rolling origins, all classical reconciliation families (OLS, WLS, MinT, Top-Down), dependence-aware hypothesis tests, and an explicit audit of point-forecast extraction---including a direct reproduction check of their 15.2\% and 4.4\% numbers.
+
+% ==============================================================================
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Notation and Coherence}
+Consider a hierarchical or grouped collection of $n$ time series, of which $m$ are bottom-level series and $k = n - m$ are aggregates. At every time step $t$, the vector $\mathbf{y}_t \in \mathbb{R}^n$ satisfies $\mathbf{y}_t = \mathbf{S}\mathbf{b}_t$, where $\mathbf{b}_t \in \mathbb{R}^m$ collects the bottom-level series and $\mathbf{S} = \begin{bmatrix}\mathbf{A}^\top & \mathbf{I}_m\end{bmatrix}^\top \in \{0,1\}^{n \times m}$ is the summing matrix (ordered from Total to bottom). Equivalently, $\mathbf{C}\mathbf{y}_t = \mathbf{0}$ where $\mathbf{C} = \begin{bmatrix}\mathbf{I}_k & -\mathbf{A}\end{bmatrix} \in \mathbb{R}^{k \times n}$ encodes the $k$ linear aggregation constraints. Given a forecast origin $T$ and horizon $h$, a base model produces forecasts $\hat{\mathbf{y}}_{T+\ell|T} \in \mathbb{R}^n$ ($\ell = 1,\dots,h$). Forecasts are \emph{coherent} if $\hat{\mathbf{y}} = \mathbf{S}\hat{\mathbf{b}}$ for some $\hat{\mathbf{b}} \in \mathbb{R}^m$, i.e., $\mathbf{C}\hat{\mathbf{y}} = \mathbf{0}$.
+
+\subsection{Reconciliation Methods}
+All methods except Top-Down take the linear projection form $\tilde{\mathbf{y}} = \mathbf{S}\mathbf{G}\hat{\mathbf{y}}$. For the least-squares family,
+\begin{equation}
+  \tilde{\mathbf{y}} = \mathbf{S}(\mathbf{S}^\top \mathbf{W}^{-1}\mathbf{S})^{-1}\mathbf{S}^\top \mathbf{W}^{-1}\hat{\mathbf{y}},
+  \label{eq:gls}
+\end{equation}
+which projects $\hat{\mathbf{y}}$ onto $\operatorname{span}(\mathbf{S})$ under metric $\mathbf{W}^{-1}$. \citet{wickramasuriya2019mint} show that when base forecasts are unbiased and $\mathbf{W}$ is the one-step-ahead base forecast error covariance, \eqref{eq:gls} minimizes the trace of the reconciled error covariance. We evaluate:
+\begin{itemize}
+  \item \textbf{Bottom-Up (BU):} $\tilde{\mathbf{y}} = \mathbf{S}\hat{\mathbf{b}}$ (uses only bottom-level base forecasts; no residuals).
+  \item \textbf{OLS:} $\mathbf{W} = \mathbf{I}_n$ (no residuals).
+  \item \textbf{WLS-struct:} $\mathbf{W} = \operatorname{diag}(\mathbf{S}\mathbf{1}_m)$, weighting each node by the number of constituent bottom series (no residuals).
+  \item \textbf{WLS-var:} $\mathbf{W} = \operatorname{diag}(\hat{\sigma}_1^2,\dots,\hat{\sigma}_n^2)$ using one-step residual variances.
+  \item \textbf{MinT-shrink:} $\mathbf{W} = \lambda \mathbf{D} + (1 - \lambda)\hat{\boldsymbol{\Sigma}}$, where $\hat{\boldsymbol{\Sigma}} = \mathbf{E}\mathbf{E}^\top / T_r$ is the uncentered empirical covariance of $T_r$ one-step residuals, $\mathbf{D} = \operatorname{diag}(\hat{\boldsymbol{\Sigma}})$, and $\lambda \in [0,1]$ is the analytical shrinkage intensity of \citet{schafer2005shrinkage}, matching R's \texttt{hts} package and \citet{wickramasuriya2019mint}.\footnote{Our implementation is unit-tested against \texttt{HierarchicalForecast}~1.5 \citep{olivares2022hierarchicalforecast}; note that \texttt{HierarchicalForecast} centers residuals before shrinkage, which shifts reconciled forecasts by $\sim$1\% and is reproduced exactly by our \texttt{centred=True} option.}
+  \item \textbf{Top-Down (TD):} Three variants disaggregating the Total forecast: average historical proportions (\texttt{td\_avg\_prop}), proportions of historical averages (\texttt{td\_prop\_avg}; \citealp{gross1990disaggregation}), and forecast proportions (\texttt{td\_fcst\_prop}; \citealp{athanasopoulos2009tourism}), which traverses a nested hierarchy chain (Country $>$ State $>$ Zone $>$ Region $>$ Region$\times$Purpose on \textsc{TourismLarge}; Total $>$ State $>$ Store $>$ Store$\times$Cat $>$ Store$\times$Dept $>$ Store$\times$Item on M5).
+\end{itemize}
+
+\paragraph{Low-rank MinT for M5.} On M5 ($n = 2{,}114$), forming $\mathbf{W} \in \mathbb{R}^{n \times n}$ explicitly is unnecessary and memory-intensive. Writing $\mathbf{W} = \operatorname{diag}(\mathbf{d}) + \mathbf{U}\mathbf{U}^\top$ with $\mathbf{d} = \lambda\operatorname{diag}(\hat{\boldsymbol{\Sigma}})$ (floored at a small positive variance for constant-zero residual series) and $\mathbf{U} = \sqrt{(1-\lambda)/T_r}\,\mathbf{E}^\top \in \mathbb{R}^{n \times T_r}$ ($\operatorname{rank} \le T_r$), we compute the exact constraint-space equivalent of \eqref{eq:gls}:
+\begin{equation}
+  \tilde{\mathbf{y}} = \hat{\mathbf{y}} - \mathbf{W}\mathbf{C}^\top(\mathbf{C}\mathbf{W}\mathbf{C}^\top)^{-1}\mathbf{C}\hat{\mathbf{y}},
+  \label{eq:lowrank}
+\end{equation}
+which only inverts $k \times k$ ($k = 714$) and $T_r \times T_r$ ($T_r = 28$) matrices, with $\lambda$ computed via $T_r \times T_r$ Gram matrices. Unit tests confirm numerical equivalence to the dense formulation. We also evaluate post-MinT non-negativity clipping (\texttt{mint\_shrink+clip0}) on M5.
+
+\subsection{Base Forecasters and In-Context Modes}
+Table~\ref{tab:models} summarizes all base models, including AutoETS and the Syntetos--Boylan Approximation (Croston~SBA; \citealp{syntetos2005accuracy}) as an intermittent-demand benchmark on M5. Every TSFM is evaluated strictly \textbf{zero-shot}, with no covariates and no fine-tuning. For the two multivariate models---Chronos-2 (group attention) and TimesFM~3.0 (alternating cross-series attention)---we evaluate both \emph{univariate} (series-by-series) and \emph{in-context} modes. On \textsc{TourismLarge}, in-context mode passes the entire 555-series hierarchy in a single multivariate call (matching \citealp{ansari2026chronos2ext}, \S6.5); Section~\ref{sec:results_ic} additionally ablates group size and structure. On M5, GPU memory dictates grouping: one 14-series group per item (Item, 3 State$\times$Item, 10 Store$\times$Item) plus one group for the 154 upper-level aggregates (levels 1--9). Neither model ever receives the summing matrix $\mathbf{S}$, so any coherence emerges purely from joint contextual conditioning.
+
+\begin{table}[t]
+\centering
+\caption{Base forecasting models evaluated across \textsc{TourismLarge} and M5.}
+\label{tab:models}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+Model & Checkpoint / Implementation & Mode & Quantile Grid \\
+\midrule
+Seasonal Naive & Custom (period $s=12$ or $7$) & Univariate & --- \\
+AutoETS & \texttt{statsforecast.AutoETS} & Univariate & --- (mean) \\
+Croston SBA (M5) & \texttt{statsforecast.CrostonSBA} & Univariate & --- (mean) \\
+Chronos-Bolt & \texttt{amazon/chronos-bolt-small} (Tourism), \texttt{-base} (M5) & Univariate & $0.1,\dots,0.9$ (9) \\
+Chronos-2 & \texttt{amazon/chronos-2} & Univ.\ \& In-Context & $0.01,\dots,0.99$ (21) \\
+TimesFM 2.5 & \texttt{google/timesfm-2.5-200m-pytorch} & Univariate & $0.1,\dots,0.9$ (9) \\
+TimesFM 3.0 & \texttt{google/timesfm-3.0-pytorch} & Univ.\ \& In-Context & $0.1,\dots,0.9$ (9) \\
+Moirai 2.0 & \texttt{Salesforce/moirai-2.0-R-small} & Univariate & $0.1,\dots,0.9$ (9) \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\subsection{Point-Forecast Extraction: Median, Mean, and Exponential-Tail Mean}
+\label{sec:point_rule}
+TSFMs output a predictive quantile grid $Q(p_1) \le \dots \le Q(p_K)$. Because linear aggregation relies on additivity of expectations ($\mathbb{E}[\sum_j b_j] = \sum_j \mathbb{E}[b_j]$) and MinT assumes unbiased mean forecasts \citep{wickramasuriya2019mint,gneiting2011making,kolassa2023coherent}, extracting the right point functional is critical. We compare three extraction rules:
+\begin{enumerate}
+  \item \textbf{Median:} $Q(0.5)$---the default output of most TSFM APIs (notably, \texttt{chronos}'s \texttt{predict\_\-quantiles} returns the median under the key \texttt{mean}, as documented in its source code).
+  \item \textbf{Flat-tail mean:} $\hat{\mu} = \int_0^1 \tilde{Q}(p)\,dp$, integrating piecewise-linear interpolation between grid points (trapezoidal rule) and assuming $\tilde{Q}$ is constant outside $[p_1, p_K]$.
+  \item \textbf{Exponential-tail mean (\texttt{mean\_tail}):} Same interior integral, but extrapolating beyond $p_K$ via an exponential tail fitted to the top two quantiles:
+  \begin{equation}
+    \tilde{Q}(p) = Q(p_K) + \beta \log\!\left(\frac{1 - p_K}{1 - p}\right), \qquad
+    \beta = \frac{Q(p_K) - Q(p_{K-1})}{\log\!\left(\frac{1 - p_{K-1}}{1 - p_K}\right)},
+    \label{eq:tail}
+  \end{equation}
+  whose upper-tail integral is $(1 - p_K)\bigl(Q(p_K) + \beta\bigr)$, with a symmetric left tail bounded at $0$ for non-negative sales.
+\end{enumerate}
+
+\paragraph{Unified final rule.} On M5, integrating the truncated $0.1\text{--}0.9$ grid with flat tails underestimates bottom-level sums by 12--16\% for TimesFM~2.5, Moirai~2.0, and Chronos-Bolt, whereas Chronos-2 ($0.01\text{--}0.99$) and TimesFM~3.0 show minimal downward bias (Section~\ref{sec:disc_pitfall}). Applying \texttt{mean\_tail} removes this bias for the three truncated-grid models but overshoots for TimesFM~3.0. We therefore adopt a single, unified rule across \emph{both} datasets: \texttt{mean} for Chronos-2 and TimesFM~3.0, and \texttt{mean\_tail} for TimesFM~2.5, Moirai~2.0, and Chronos-Bolt. This model-specific rule is chosen purely from the \emph{bottom-sum-to-total ratio} (without consulting test errors), while ETS and Croston~SBA naturally output conditional means. Median runs are retained solely to dissect the median pitfall (Section~\ref{sec:disc_pitfall}).
+
+\subsection{Zero-Shot One-Step Backtest Residuals}
+WLS-var and MinT require one-step-ahead forecast errors. Local models (ETS, Seasonal Naive) supply in-sample fitted residuals, whereas zero-shot TSFMs have no training fit. For each origin $T$ (history $y_1,\dots,y_T$) and each step $t \in \{T - T_r, \dots, T - 1\}$, we run the TSFM in the exact same mode (univariate or in-context, identical grouping) on prefix $y_1,\dots,y_t$ to predict $\hat{y}_{t+1|t}$ and form $e_{t+1} = y_{t+1} - \hat{y}_{t+1|t}$. Automated tests verify zero temporal leakage into the test window. We use $T_r = 36$ on \textsc{TourismLarge} and $T_r = 28$ on M5. On M5, ETS and Seasonal Naive are restricted to their last 28 fitted residuals so all models share the same sample size $T_r = 28$; on \textsc{TourismLarge}, ETS uses all available fitted residuals (an asymmetry noted in Section~\ref{sec:limitations}). Whenever \texttt{mean\_tail} adjusts point forecasts, backtest residuals are shifted consistently from the cached backtest quantiles.
+
+\subsection{Context Outlier Cleaning on TourismLarge}
+Two ``Other purpose'' series in State~D contain an isolated $\sim 10\times$ spike in December 2013 ($\sim 1{,}450$ vs.\ $\sim 100$ visitor nights). In preliminary runs, this single observation degraded Chronos-2 in-context 2014 MASE by $+14.1\%$ (double the univariate impact of $+6.9\%$) because group attention propagated the anomaly across neighboring series. To ensure a fair comparison, we clean isolated spikes from the \emph{input context of all models} (ETS and Seasonal Naive included) on \textsc{TourismLarge}: any observation exceeding a robust baseline---the maximum of the rolling 12-month median and the 3-year same-month median---by more than $k = 5$ times the series' mean absolute level is replaced by that baseline ($\sim 0.85\%$ of points affected). Evaluation targets and metric denominators remain untouched. Cleaning is disabled on M5, where intermittent demand spikes are part of the true signal.
+
+\subsection{Metrics, Incoherence, and Per-Model Gain}
+For each series $i$, origin $T$, and horizon $h$, we compute scaled errors \citep{hyndman2006mase,makridakis2022m5}:
+\begin{equation}
+  \mathrm{MASE}_i = \frac{\frac{1}{h}\sum_{\ell=1}^h |y_{i,T+\ell} - \hat{y}_{i,T+\ell}|}{\frac{1}{T-s}\sum_{t=s+1}^T |y_{i,t} - y_{i,t-s}|}, \qquad
+  \mathrm{RMSSE}_i = \sqrt{\frac{\frac{1}{h}\sum_{\ell=1}^h (y_{i,T+\ell} - \hat{y}_{i,T+\ell})^2}{\frac{1}{T-s}\sum_{t=s+1}^T (y_{i,t} - y_{i,t-s})^2}},
+\end{equation}
+with $s = 12$ on \textsc{TourismLarge} and $s = 1$ (trimming leading zeros) on M5, following the M5 competition convention. On M5 we also report \textbf{WRMSSE}: level-wise RMSSE weighted by dollar sales (units $\times$ price) over the last 28 training days of each origin, averaged across all 12 levels.
+
+\paragraph{Relative incoherence.} Following \citet{rangapuram2021hiere2e} and \citet{ansari2026chronos2ext}, the relative incoherence of aggregate node $i$ is
+\begin{equation}
+  \mathrm{inc}_i = \frac{1}{h}\sum_{\ell=1}^h \frac{\bigl|\hat{y}_{i,T+\ell} - (\mathbf{S}\hat{\mathbf{b}})_{i,T+\ell}\bigr|}{|\hat{y}_{i,T+\ell}|},
+\end{equation}
+measuring deviation from the sum of \emph{bottom-level} base forecasts. We average per level and then across aggregate levels (7 on \textsc{TourismLarge}; 9 on M5, excluding Item and State$\times$Item where near-zero denominators explode relative errors). Weighting all aggregate series equally, as in \citet{ansari2026chronos2ext}, shifts values by roughly 1 percentage point.
+
+\paragraph{Model-by-model reconciliation gain.} For base model $m$, reconciliation method $r$, and metric $M$, we define relative gain $G(m,r) = \bar{M}(m,r)/\bar{M}(m,\text{none}) - 1$ (negative values indicate improvement), where $\bar{M}$ averages over origins.
+
+\subsection{Dependence-Aware Statistical Inference}
+Standard cross-sectional tests (Wilcoxon or i.i.d.\ bootstrap across all $n$ series) severely understate uncertainty in a hierarchy because aggregates are linear combinations of bottom series and series within the same state, store, purpose, or department share common shocks. Likewise, standard HAC-variance Diebold--Mariano (DM; \citealp{diebold1995comparing,harvey1997testing}) tests on 48 correlated origin--horizon points showed $\sim 16\%$ false-positive rejection rates at nominal $\alpha = 0.05$ in our calibration checks. We therefore rely on three complementary dependence-aware procedures, all adjusted via \citet{holm1979simple} step-down FWER control per metric and resampling scheme:
+\begin{enumerate}
+  \item \textbf{Block Diebold--Mariano (temporal):} Average the paired loss difference across all series at each origin, yielding one independent block observation per origin, and apply a paired $t$-test with $N_{\text{origins}} - 1$ degrees of freedom.
+  \item \textbf{Subtree cluster bootstrap (geographic dependence):} Resample entire geographic subtrees with replacement (8 clusters on \textsc{TourismLarge}: 7 States plus Total; 14 clusters on M5: 10 Stores, 3 State aggregates, plus Total) together with whole test origins (5,000 draws).
+  \item \textbf{Two-way crossed (pigeonhole) bootstrap \citep{owen2007pigeonhole}:} Independently resample geographic clusters and cross-cutting purpose/department clusters (5 purpose clusters on \textsc{TourismLarge}; 11 department/category clusters on M5), weighting each series by the product of its two cluster multiplicities. Because few cross-cutting clusters exist, this serves as a stringent, conservative upper bound on $p$-values.
+\end{enumerate}
+We also report Friedman and Multiple Comparisons with the Best (MCB; \citealp{koning2005m3,demsar2006statistical}) using either bottom-level series alone or test origins as independent units.
+
+% ==============================================================================
+\section{Data and Experimental Setup}
+\label{sec:data}
+
+Table~\ref{tab:datasets} summarizes the two datasets, chosen for their contrasting statistical regimes.
+
+\begin{table}[t]
+\centering
+\caption{Datasets and rolling-origin evaluation protocols.}
+\label{tab:datasets}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+Property & \textsc{TourismLarge} & M5 (Subsample, seed 42) \\
+\midrule
+Domain & Australian domestic visitor nights & Walmart unit retail sales \\
+Reference & \citet{athanasopoulos2009tourism} & \citet{makridakis2022m5} \\
+Frequency & Monthly (Jan 1998 -- Dec 2016; 228 obs.) & Daily (Jan 2011 -- Jun 2016; 1,969 obs.) \\
+Structure & Grouped: Geography $\times$ Purpose (8 levels) & Grouped: Store/State $\times$ Item/Dept/Cat (12 levels) \\
+Series ($n$ / bottom $m$) & 555 / 304 (Region $\times$ Purpose) & 2,114 / 1,400 (Store $\times$ Item; 20 items/dept) \\
+Signal regime & Smooth, strongly seasonal & Intermittent ($\sim$70\% bottom-level zeros) \\
+Horizon $h$ / Origins & $h = 12$ / 12 non-overlapping years (2005--2016) & $h = 28$ / 6 consecutive windows (Jan--Jun 2016) \\
+One-step residuals $T_r$ & 36 (TSFMs); all fitted (ETS) & 28 (all models) \\
+Context spike cleaning & Yes ($k=5$, all models; $\sim$0.85\% pts) & No \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\paragraph{TourismLarge.} Monthly overnight trips across Australia (loaded via \texttt{datasets\-forecast}), forming an 8-level grouped hierarchy: Country (1), State (7), Zone (27), Region (76), Country$\times$Purpose (4), State$\times$Purpose (28), Zone$\times$Purpose (108), and Region$\times$Purpose (304), across 4 travel purposes (Holiday, Visiting Friends and Relatives, Business, Other). We evaluate 12 non-overlapping annual origins (calendar years 2005--2016; training histories grow from 84 to 216 months), recomputing forecasts, backtest residuals, and metric scales strictly from past data at each origin.
+
+\paragraph{M5 subsample.} Daily unit sales from the M5 evaluation phase (42,840 series total). To make 6-origin zero-shot TSFM inference with 28-step backtests tractable on Colab GPUs, we sample 20 items per department (seed 42) across all 7 departments and 10 stores, preserving all 12 official hierarchy levels (2,114 series, 1,400 bottom series with $\sim 70\%$ zeros) with exact bottom-up aggregation. Six consecutive 28-day test windows span January~4 to June~19, 2016 (including the official M5 test window starting May~23, 2016).
+
+\paragraph{Implementation and compute.} All experiments run through our cached Python pipeline (\texttt{src/tsfm\_hier/}), storing full quantile grids per model and origin so alternative point-extraction rules (\texttt{mean\_tail}) and dependence tests are recomputed on CPU without re-running GPU inference. TSFMs ran on Google Colab GPUs (NVIDIA T4 for \textsc{TourismLarge}: 89~min total for 7 TSFMs $\times$ 12 origins; NVIDIA L4 for M5: $\sim$3~h for 7 TSFMs $\times$ 6 windows). Indicative T4 runtimes on \textsc{TourismLarge} (including 36-step backtests): Moirai~2.0 $\sim$2~min, Chronos-2 4--6~min per mode, TimesFM~3.0 $\sim$12~min, TimesFM~2.5 $\sim$1~h; AutoETS $\sim$30~min on CPU.
+
+% ==============================================================================
+\section{Results}
+\label{sec:results}
+
+All tables in Sections~\ref{sec:results_base}--\ref{sec:results_td} follow the unified final point-forecast rule (Section~\ref{sec:point_rule}): \texttt{mean} for Chronos-2 and TimesFM~3.0, and \texttt{mean\_tail} for TimesFM~2.5, Moirai~2.0, and Chronos-Bolt.
+
+\subsection{Base Forecast Accuracy}
+\label{sec:results_base}
+
+Table~\ref{tab:base_accuracy} reports unreconciled base accuracy across both datasets alongside temporal (block DM) and cross-sectional (crossed bootstrap) significance against AutoETS.
+
+\begin{table}[t]
+\centering
+\caption{Base (unreconciled) forecast accuracy averaged across all series and origins under the final mean rule. Relative differences vs.\ ETS are in parentheses (negative = better than ETS). Holm-adjusted significance vs.\ ETS is shown for block DM (temporal) and two-way crossed bootstrap (conservative spatial).}
+\label{tab:base_accuracy}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{3}{c}{\textsc{TourismLarge} (12 origins)} & \multicolumn{4}{c}{M5 Subsample (6 windows)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-8}
+Model & MASE & RMSSE & Sig.\ vs.\ ETS & WRMSSE & RMSSE & MASE & Sig.\ vs.\ ETS (W / R / M) \\
+\midrule
+Seasonal Naive & 0.938 & 0.876 & --- & 1.059 & 1.011 & 1.208 & --- \\
+AutoETS & 0.765 & 0.706 & ref. & 0.870 & 0.777 & 1.045 & ref. \\
+Croston SBA & --- & --- & --- & 1.077 (+23.8\%) & 0.805 & 1.082 & worse \\
+\midrule
+Chronos-2 IC & 0.748 ($-2.2\%$) & \textbf{0.686} ($-2.9\%$) & DM: M,R; Cr: R & 0.826 ($-5.0\%$) & 0.758 & 1.017 & Sub: W; Cr: R \\
+TimesFM 3.0 IC & \textbf{0.740} ($-3.2\%$) & 0.689 ($-2.4\%$) & DM: M; Cr: M,R & 0.809 ($-7.0\%$) & \textbf{0.753} & 0.990 & Sub: W \\
+Chronos-2 U & 0.760 ($-0.6\%$) & 0.695 ($-1.6\%$) & n.s. & 0.823 ($-5.4\%$) & 0.759 & 1.014 & --- \\
+TimesFM 3.0 U & 0.745 ($-2.5\%$) & 0.694 ($-1.8\%$) & --- & 0.810 ($-6.9\%$) & 0.758 & 1.010 & --- \\
+TimesFM 2.5 & 0.755 ($-1.3\%$) & 0.700 ($-0.9\%$) & n.s. & \textbf{0.800} ($-8.1\%$) & 0.756 & \textbf{0.978} & Sub: W; Cr: M \\
+Moirai 2.0 & 0.753 ($-1.5\%$) & 0.698 ($-1.2\%$) & n.s. & 0.817 ($-6.1\%$) & 0.756 & 1.008 & n.s. \\
+Chronos-Bolt & 0.799 ($+4.5\%$) & 0.730 ($+3.4\%$) & ETS better & 0.836 ($-3.9\%$) & 0.768 & 0.991 & --- \\
+\bottomrule
+\end{tabular}
+}
+\vspace{2pt}
+\parbox{\textwidth}{\footnotesize\emph{Notes:} IC = in-context; U = univariate; DM = block Diebold--Mariano ($p_{\text{Holm}}<0.05$); Sub = subtree cluster bootstrap; Cr = two-way crossed bootstrap; W/R/M = WRMSSE/RMSSE/MASE; n.s.\ = not significant under any prudent test.}
+\end{table}
+
+\paragraph{TourismLarge.} The two in-context models clearly lead. Chronos-2~IC achieves the best RMSSE (0.686, $-2.9\%$ vs.\ ETS) and beats ETS significantly in both block DM ($p_{\text{Holm}} < 0.001$ for MASE and RMSSE) and crossed bootstrap for RMSSE ($p_{\text{Holm}} < 0.001$; for MASE, raw $p = 0.006$ and 95\% CI $[-3.9\%, -0.8\%]$, but $p_{\text{Holm}} = 0.13$ after 28-test adjustment). TimesFM~3.0~IC achieves the best MASE (0.740, $-3.2\%$ vs.\ ETS) and beats ETS in crossed bootstrap on both metrics (MASE $p_{\text{Holm}} = 0.011$, RMSSE $p_{\text{Holm}} = 0.029$) and in block DM on MASE ($p_{\text{Holm}} < 0.001$, RMSSE $p_{\text{Holm}} = 0.81$). No test separates Chronos-2~IC and TimesFM~3.0~IC ($p_{\text{Holm}} \ge 0.16$). By contrast, univariate TimesFM~2.5 ($-1.3\%$ MASE, $-0.9\%$ RMSSE) and Moirai~2.0 ($-1.5\%$, $-1.2\%$) are indistinguishable from ETS under every dependence-aware test, while Chronos-Bolt (small) is significantly worse than ETS ($+4.5\%$ MASE, $p_{\text{Holm}} = 0.009$; $+3.4\%$ RMSSE, $p_{\text{Holm}} = 0.038$). In MCB over the 12 annual origins (critical distance 3.9 ranks), AutoETS---with or without MinT---is excluded from the top group on both metrics. Year by year, Chronos-2~IC beats ETS in all 12 calendar years on both MASE ($-1.1\%$ to $-3.3\%$) and RMSSE ($-1.6\%$ to $-4.5\%$).
+
+\paragraph{M5 subsample.} All seven TSFMs outperform AutoETS by 3.9--8.1\% in WRMSSE (beating ETS in 5/6 or 6/6 windows) and 1.2--3.1\% in RMSSE, while Croston~SBA lags badly ($+23.8\%$ WRMSSE). However, accounting for dependence tempers statistical claims: with only 6 test windows, no WRMSSE or RMSSE gap is significant in block DM ($p_{\text{Holm}} = 1$). Under subtree cluster bootstrap (resampling whole stores), TimesFM~2.5 ($p_{\text{Holm}} < 0.001$), Chronos-2~IC ($p_{\text{Holm}} = 0.030$), and TimesFM~3.0~IC ($p_{\text{Holm}} = 0.030$) beat ETS in WRMSSE, whereas none survives crossed bootstrap because WRMSSE concentrates weight on a handful of top-level series. On unweighted metrics, TimesFM~2.5 (MASE $-6.4\%$) and Chronos-2~IC (RMSSE $-2.3\%$) remain significant even under crossed bootstrap ($p_{\text{Holm}} < 0.001$).
+
+\subsection{Incoherence of Base Forecasts (H1)}
+\label{sec:results_h1}
+
+Table~\ref{tab:incoherence} shows relative base incoherence under both median and final mean rules. The answer to \textbf{H1} is dataset-dependent---and completely reversed on \textsc{TourismLarge} once the median artifact is removed.
+
+\begin{table}[t]
+\centering
+\caption{Base forecast relative incoherence (\%) averaged across aggregate levels (7 levels on \textsc{TourismLarge}; 9 levels above Item on M5), comparing median vs.\ final mean rule.}
+\label{tab:incoherence}
+\small
+\begin{tabular}{lccccc}
+\toprule
+ & \multicolumn{3}{c}{\textsc{TourismLarge} (12 origins)} & \multicolumn{2}{c}{M5 (6 windows; 3 for median)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Model & Median & Mean (Final) & Mean SD / Country & Median & Mean (Final) \\
+\midrule
+AutoETS & 9.5 & 9.5 & 4.9 pp / 2.7\% & 3.3 & \textbf{3.7} \\
+Croston SBA & --- & --- & --- & 6.1 & 6.4 \\
+\midrule
+Chronos-2 IC & 14.9 & \textbf{4.9} & 0.7 pp / 1.5\% & 37 & 6.0 \\
+Chronos-2 U & 14.1 & 6.6 & 0.9 pp / 4.1\% & 36 & 6.4 \\
+TimesFM 3.0 IC & 12.5 & 6.6 & 0.4 pp / 2.8\% & 32 & 6.3 \\
+TimesFM 3.0 U & 13.7 & 7.5 & 0.9 pp / 3.6\% & 32 & 6.6 \\
+TimesFM 2.5 & 14.5 & 7.8 & 0.8 pp / 4.0\% & 36 & 8.1 \\
+Moirai 2.0 & 14.1 & 6.8 & 1.0 pp / 3.6\% & 40 & 7.4 \\
+Chronos-Bolt & 14.7 & 6.9 & 0.8 pp / 5.0\% & 41 & 9.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On \textsc{TourismLarge}, under unbiased mean forecasts, \emph{every TSFM is more coherent than AutoETS}: 4.9\% (Chronos-2~IC) to 7.8\% (TimesFM~2.5) versus 9.5\% for ETS (Country level: 1.5--5.0\% vs.\ 2.7\%). Moreover, TSFM incoherence is remarkably stable across years (SD 0.4--1.0 percentage points), whereas ETS fluctuates heavily (SD 4.9~pp), peaking at 24.9\% in 2005 when ETS has its shortest history (84 months; 6.9--9.7\% in other years). On M5, the ranking flips: AutoETS is the most coherent model in every window and at all 9 levels (3.7\% overall, 1.7\% at Total, SD 0.6~pp), ahead of Chronos-2~IC (6.0\%, Total 4.1\%) and TimesFM~3.0~IC (6.3\%). In-context conditioning reduces incoherence modestly on both datasets (Chronos-2: $6.6\% \to 4.9\%$ on Tourism, $6.4\% \to 6.0\%$ on M5; TimesFM~3.0: $7.5\% \to 6.6\%$, $6.6\% \to 6.3\%$), confirming that neither univariate nor in-context TSFMs are coherent by construction.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/tourism_mean/01_incoherence_mediane_moyenne.png}\hfill
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/tourism_mean/09_incoherence_par_annee.png}
+  \caption{\textsc{TourismLarge} base incoherence across the 7 aggregate levels. \emph{Left:} Median vs.\ mean point forecasts---switching to the mean reverses the H1 ranking against ETS. \emph{Right:} Annual incoherence profile (2005--2016) under the final mean rule; ETS spikes in 2005 (shortest history), while Chronos-2~IC remains lowest every year.}
+  \label{fig:tourism_inc}
+\end{figure}
+
+\subsection{Model-by-Model Reconciliation Gains (H2, H3)}
+\label{sec:results_h2h3}
+
+Table~\ref{tab:recon_gain} is our central result: the relative accuracy change $G(m,r)$ of each reconciliation method applied to each base model.
+
+\begin{table}[t]
+\centering
+\caption{Model-by-model reconciliation impact $G(m,r)$ (\%, negative = improvement over unreconciled base). \textsc{TourismLarge}: RMSSE / MASE over all 555 series (12 origins). M5: WRMSSE over all 12 levels (6 windows).}
+\label{tab:recon_gain}
+\small
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc|cccc}
+\toprule
+ & \multicolumn{6}{c|}{\textsc{TourismLarge} (RMSSE / MASE \%)} & \multicolumn{4}{c}{M5 (WRMSSE \%)} \\
+\cmidrule(lr){2-7}\cmidrule(lr){8-11}
+Model & MinT & WLS-v & WLS-s & BU & TD-fp & OLS & MinT & WLS-v & WLS-s & BU \\
+\midrule
+AutoETS & \textbf{$-1.1$} / $+0.4$ & $-0.8$ / $+0.2$ & $+0.7$ / $+4.4$ & $+0.1$ / $-0.3$ & $+0.3$ / $+0.8$ & $+4.1$ / $+11.5$ & $+0.3$ & $-0.8$ & $-0.7$ & $-0.7$ \\
+Chronos-2 IC & $-0.1$ / $+0.8$ & $-0.1$ / $+0.6$ & $+0.2$ / $+2.6$ & $+0.1$ / $-0.1$ & $+0.2$ / $+0.3$ & $+1.7$ / $+5.7$ & $-0.3$ & $-0.8$ & $-1.0$ & $+1.9$ \\
+TimesFM 3.0 IC & $-0.2$ / $+1.6$ & $-0.2$ / $+0.9$ & $+0.3$ / $+4.0$ & $+0.6$ / $+0.1$ & $+0.6$ / $+1.2$ & $+2.5$ / $+8.4$ & $-0.9$ & $-0.8$ & $-0.8$ & $+3.0$ \\
+Chronos-2 U & $-0.5$ / $+0.4$ & $-0.5$ / $+0.2$ & $0.0$ / $+2.6$ & $+0.5$ / $+0.3$ & $+0.4$ / $+0.1$ & $+3.1$ / $+8.6$ & $-0.4$ & $-1.0$ & $-1.3$ & $+2.5$ \\
+TimesFM 3.0 U & $-0.5$ / $+1.2$ & $-0.5$ / $+0.6$ & $-0.1$ / $+3.8$ & $+1.1$ / $+0.6$ & $+0.7$ / $+1.2$ & $+2.5$ / $+8.6$ & $+4.4^{\text{a}}$ & $-1.1$ & $-1.3$ & $+5.0$ \\
+TimesFM 2.5 & $-0.8$ / $+1.0$ & $-0.7$ / $+0.4$ & $-0.5$ / $+3.1$ & $+1.8$ / $+1.1$ & $+0.1$ / $+0.4$ & $+1.5$ / $+7.2$ & $+2.0$ & $0.0$ & $-0.7$ & $+7.8$ \\
+Moirai 2.0 & $-0.5$ / $+0.8$ & $-0.4$ / $+0.5$ & $0.0$ / $+3.3$ & $+0.8$ / $+0.4$ & $+0.3$ / $+0.8$ & $+2.3$ / $+8.1$ & $+10.0^{\text{a}}$ & $-2.6$ & $-2.2$ & $+2.1$ \\
+Chronos-Bolt & $-2.4$ / $-1.1$ & $-0.6$ / $+0.1$ & $-0.7$ / $+1.4$ & $+1.6$ / $+1.1$ & $-0.3$ / $-0.7$ & $+2.0$ / $+6.4$ & $+0.1$ & $0.0$ & $-1.0$ & $+12.2$ \\
+\bottomrule
+\end{tabular}
+}
+\vspace{2pt}
+\parbox{\textwidth}{\footnotesize\emph{Notes:} WLS-v = WLS-var; WLS-s = WLS-struct; BU = Bottom-Up; TD-fp = Top-Down forecast proportions. $^{\text{a}}$Includes one window where low-rank MinT blows up (Section~\ref{sec:disc_mint}).}
+\end{table}
+
+\paragraph{Finding on H2: no established accuracy gain for TSFMs.} On \textsc{TourismLarge}, once unbiased means are used, MinT improves RMSSE by less for every competitive TSFM ($-0.1\%$ to $-0.8\%$) than for AutoETS ($-1.1\%$, the sole exception being Chronos-Bolt at $-2.4\%$, which is the weakest base model). Crucially, under subtree and crossed bootstrap (Table~\ref{tab:dependence}), \emph{no MinT RMSSE gain is statistically significant for any TSFM} (even in subtree bootstrap, $p_{\text{Holm}} \ge 0.14$; for Chronos-2~IC, $-0.08\%$ has $p_{\text{Holm}} = 1$). Conversely, MinT still incurs a small MASE cost for the two in-context models ($+0.8\%$ for Chronos-2~IC, $+1.6\%$ for TimesFM~3.0~IC; significant in block DM and subtree bootstrap, not in crossed bootstrap). For AutoETS, MinT's $-1.1\%$ RMSSE gain holds in block DM ($p_{\text{Holm}} < 0.001$) and subtree bootstrap ($p_{\text{Holm}} < 0.001$), though not in crossed bootstrap ($p_{\text{Holm}} = 0.42$). When MinT is applied to both models (the practical coherent comparison), Chronos-2~IC + MinT beats AutoETS + MinT by $-1.8\%$ MASE and $-2.0\%$ RMSSE, significant in both block DM ($p_{\text{Holm}} < 0.001$, $0.009$) and crossed bootstrap ($p_{\text{Holm}} = 0.011$, $<0.001$).
+
+On M5, MinT is neutral ($-0.9\%$ to $+0.3\%$ WRMSSE) for all non-failing models (ETS, Chronos-2, TimesFM~3.0~IC, Chronos-Bolt), and degrades Moirai~2.0 ($+10.0\%$) and TimesFM~3.0~U ($+4.4\%$) due to single-window low-rank failures (Section~\ref{sec:disc_mint}). WLS-struct is the only method showing a consistent negative sign across every model ($-0.7\%$ to $-2.2\%$ WRMSSE), yet no reconciliation method achieves statistical significance under any test on M5 ($p_{\text{Holm}} \ge 0.40$ in subtree bootstrap, $p_{\text{Holm}} = 1$ in crossed bootstrap).
+
+\paragraph{Finding on H3: gains occur at intermediate levels, not the bottom.} Per-level breakdown on \textsc{TourismLarge} (Appendix~\ref{app:levels}) rejects \textbf{H3}. MinT \emph{degrades} the two top levels (Country: $+0.9\%$ to $+4.2\%$ RMSSE; Country$\times$Purpose: $+1.6\%$ to $+4.8\%$), leaves the bottom level (Region$\times$Purpose) essentially unchanged ($-0.2\%$ ETS, $+0.2\%$ Chronos-2~IC, $+0.1\%$ TimesFM~3.0~IC), and concentrates its modest gains at intermediate levels (Zone, Region, State$\times$Purpose: $-1.8\%$ to $-3.0\%$ for ETS; $-0.3\%$ to $-2.1\%$ for TSFMs).
+
+\begin{table}[t]
+\centering
+\caption{Dependence-aware statistical tests (Holm-adjusted $p$-values) for key comparisons under the final mean rule. Bottom level = Region$\times$Purpose (304 series) on \textsc{TourismLarge}; Store$\times$Item (1,400 series) on M5.}
+\label{tab:dependence}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+Comparison & Metric & Diff. & DM block & i.i.d.\ boot & Subtree & Crossed \\
+\midrule
+\multicolumn{7}{l}{\emph{TourismLarge (12 annual origins, 28 tests/family)}} \\
+Chronos-2 IC vs.\ ETS & MASE & $-2.2\%$ & $<0.001$ & $<0.001$ & $<0.001$ & $0.13$ \\
+Chronos-2 IC vs.\ ETS & RMSSE & $-2.9\%$ & $<0.001$ & $<0.001$ & $<0.001$ & $\mathbf{<0.001}$ \\
+TimesFM 3.0 IC vs.\ ETS & MASE & $-3.2\%$ & $<0.001$ & $<0.001$ & $<0.001$ & $\mathbf{0.011}$ \\
+TimesFM 3.0 IC vs.\ ETS & RMSSE & $-2.4\%$ & $0.81$ & $<0.001$ & $<0.001$ & $\mathbf{0.029}$ \\
+Chronos-2 IC + MinT vs.\ ETS + MinT & RMSSE & $-2.0\%$ & $0.009$ & $<0.001$ & $<0.001$ & $\mathbf{<0.001}$ \\
+MinT vs.\ None (ETS) & RMSSE & $-1.1\%$ & $<0.001$ & $<0.001$ & $<0.001$ & $0.42$ \\
+MinT vs.\ None (Chronos-2 IC) & RMSSE & $-0.1\%$ & $0.019$ & $1$ & $1$ & $1$ \\
+MinT vs.\ None (Chronos-2 IC) & MASE & $+0.8\%$ & $0.030$ & $<0.001$ & $0.014$ & $1$ \\
+MinT vs.\ None (TimesFM 3.0 IC) & MASE & $+1.6\%$ & $<0.001$ & $<0.001$ & $<0.001$ & $1$ \\
+\midrule
+\multicolumn{7}{l}{\emph{M5 Subsample (6 windows, 28 tests/family)}} \\
+Chronos-2 IC vs.\ ETS & WRMSSE & $-5.0\%$ & $1$ & $0.058$ & $\mathbf{0.030}$ & $0.88$ \\
+TimesFM 3.0 IC vs.\ ETS & WRMSSE & $-6.9\%$ & $1$ & $0.046$ & $\mathbf{0.030}$ & $0.60$ \\
+TimesFM 2.5 vs.\ ETS & WRMSSE & $-8.1\%$ & $1$ & $<0.001$ & $\mathbf{<0.001}$ & $0.17$ \\
+TimesFM 2.5 vs.\ ETS & MASE & $-6.4\%$ & --- & $<0.001$ & $<0.001$ & $\mathbf{<0.001}$ \\
+Chronos-2 IC vs.\ ETS & RMSSE & $-2.3\%$ & --- & $<0.001$ & $<0.001$ & $\mathbf{<0.001}$ \\
+WLS-struct vs.\ None (5 models) & WRMSSE & $-0.7$ to $-2.2\%$ & $1$ & $\ge 0.19$ & $\ge 0.40$ & $1$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/tourism_mean/03_impact_mint_rmsse.png}\hfill
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/dependence/tourism_mean/06_impact_mint_rmsse.png}
+  \caption{MinT impact on \textsc{TourismLarge} RMSSE under the final mean rule. \emph{Left:} Point estimates across models---gains for competitive TSFMs ($-0.1\%$ to $-0.8\%$) are smaller than for ETS ($-1.1\%$). \emph{Right:} 95\% bootstrap confidence intervals across i.i.d., subtree, and crossed resampling schemes.}
+  \label{fig:mint_tourism}
+\end{figure}
+
+\subsection{In-Context vs.\ Post-Hoc Reconciliation and Chronos-2 \S6.5 Reproduction}
+\label{sec:results_ic}
+
+\paragraph{In-context vs.\ univariate.} On \textsc{TourismLarge}, passing all 555 series jointly improves Chronos-2 over univariate mode by $-1.7\%$ MASE ($p_{\text{Holm}} = 0.010$ in block DM) and $-1.4\%$ RMSSE ($p_{\text{Holm}} = 0.008$); for TimesFM~3.0, the gain is smaller ($-0.7\%$ MASE, $-0.6\%$ RMSSE, non-significant). On M5 (grouped by item), in-context yields no gain for Chronos-2 ($+0.4\%$ WRMSSE, $-0.1\%$ RMSSE) and only a small MASE gain for TimesFM~3.0 ($-1.9\%$, block DM $p_{\text{Holm}} = 0.03$, zero WRMSSE/RMSSE change). Crucially, once in-context is used on \textsc{TourismLarge}, adding MinT on top gives virtually identical RMSSE (0.685 vs.\ 0.686 for Chronos-2~IC) while costing $+0.8\%$ MASE; even simple Bottom-Up is neutral overall ($-0.1\%$ MASE, $+0.1\%$ RMSSE; Total RMSSE $+7.8\%$ vs.\ $+14.5\%$ for ETS).
+
+\paragraph{Group-size and structure ablation.} Because Chronos-2's Appendix~A.9 notes pretraining with groups up to 32 series and cross-learning benefits up to $\sim 256$ series, we tested seven grouping schemes on \textsc{TourismLarge} (12 origins, median run; full table in Appendix~\ref{app:groups}): univariate (1), by Zone (10--45), random-32 (30--31), by State (5--135), by Purpose (111), random-128 (111), and full hierarchy (555). All groupings lie within 1\% MASE and RMSSE. Passing the full 555-series hierarchy performs \emph{best} ($0.4\text{--}0.6\%$ ahead of $\sim 32$-series groups, $p \le 0.004$), and random groups match structural subtrees of the same size (random-128 $\approx$ by Purpose). Thus, in-context gains stem primarily from shared batch context size rather than parent--child tree structure, and smaller groups do not protect against context spikes (uncleaned 2014 MASE degrades by $+12.3\%$ to $+15.9\%$ across all shared-context groupings vs.\ $+6.9\%$ univariate).
+
+\paragraph{Reproduction of \citet{ansari2026chronos2ext} (\S6.5).} On the 2016 window of \textsc{TourismLarge} (= \textsc{Tourism-M}), using their exact series-weighted mean incoherence formula on CPU, Chronos-2 univariate with the median ($q_{0.5}$) reproduces their \textbf{15.2\%} figure identically---confirming that their ``mean forecasts'' correspond to \texttt{predict\_\-quantiles}'s \texttt{mean} output (the median). However, we do \emph{not} reproduce their \textbf{4.4\%} in-context figure: we obtain 16.4\% with a single 555-series group and 16--18\% with batched cross-learning (sizes 100 or 256) across three series orderings. Switching to the mean of deciles lowers 2016 incoherence to 8.2\% (U) and 7.0\% (ICL)---still above 4.4\%. The remaining discrepancy likely reflects an unreported implementation detail (checkpoint revision, preprocessing, or aggregate point-forecast convention); we report it transparently as unreproduced.
+
+\subsection{Top-Down and Simple Methods}
+\label{sec:results_td}
+
+Historical-proportion Top-Down (\texttt{td\_avg\_prop}, \texttt{td\_prop\_avg}) is consistently the worst method across all models on both datasets ($+16\%$ to $+24\%$ MASE/RMSSE on \textsc{TourismLarge}; $+42\%$ to $+52\%$ WRMSSE on M5), as fixed historical shares cannot track shifting proportions. Forecast-proportion Top-Down (\texttt{td\_fcst\_prop}) is nearly neutral overall ($+0.1\%$ to $+1.2\%$ MASE and $+0.1\%$ to $+0.7\%$ RMSSE for TSFMs on \textsc{TourismLarge}; $-0.3\%$ to $+2.1\%$ WRMSSE on M5), and indistinguishable from MinT overall for Chronos-2~IC ($p_{\text{Holm}} = 1$). However, because it follows a single geographic tree, it severely degrades the cross-cutting Country$\times$Purpose level ($+6.6\%$ to $+11.4\%$ RMSSE vs.\ $+2.4\%$ to $+3.2\%$ for MinT). OLS degrades MASE by $+5.7\%$ to $+11.5\%$ on \textsc{TourismLarge} (neutral on M5 WRMSSE), while WLS-struct degrades \textsc{TourismLarge} MASE by $+1.4\%$ to $+4.4\%$ yet is the safest method on M5 ($-0.7\%$ to $-2.2\%$ WRMSSE).
+
+% ==============================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{The Point-Forecast Pitfall: Median vs.\ Mean and Truncated Quantile Grids}
+\label{sec:disc_pitfall}
+
+Our strongest methodological finding is that \emph{point-forecast extraction governs qualitative conclusions} in hierarchical TSFM evaluation. Because TSFMs are trained with pinball or categorical token losses, their default point output is the median $Q(0.5)$. On right-skewed or intermittent series, $Q(0.5) < \mathbb{E}[Y]$ at the bottom level whereas aggregate distributions are nearly symmetric ($Q(0.5) \approx \mathbb{E}[Y]$). Consequently, $\sum_j Q_{b_j}(0.5) \ll Q_{\text{Total}}(0.5)$ \citep{kolassa2023coherent,hu2026coherence}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/m5_mean/01_impact_bu_total_mediane_moyenne.png}\hfill
+  \includegraphics[width=0.49\textwidth]{../docs/results/tourism_large/figures/m5_mean/02_incoherence_total_mediane_moyenne.png}
+  \caption{The median pitfall on M5 (3 windows). \emph{Left:} Bottom-Up Total RMSSE explodes by $+133\%$ to $+208\%$ under default TSFM medians and drops to $-1\%$ to $+5\%$ under the mean for Chronos-2 (21 quantiles) and TimesFM~3.0; models with truncated 0.1--0.9 grids still retain $+40\%$ to $+44\%$ bias before exponential tail correction. \emph{Right:} Base incoherence drops from 32--41\% to 5.5--6.5\% for Chronos-2 and TimesFM~3.0.}
+  \label{fig:m5_pitfall}
+\end{figure}
+
+This single choice produced three dramatic reversals in our own study:
+\begin{enumerate}
+  \item \textbf{On M5 (median run):} With $\sim 70\%$ zeros at the bottom level, the median equals 0 on 71\% of bottom series; the bottom sum reaches only 69\% of actual daily sales (1,340 vs.\ 1,944 units/day for Chronos-2~IC on the May~2016 window). Bottom-Up explodes Total RMSSE from 0.556 to 2.208 ($+133\%$ to $+208\%$ across TSFMs vs.\ $+5\%$ for ETS; Figure~\ref{fig:m5_pitfall}), incoherence inflates to 32--41\%, and MinT appears to improve bottom RMSSE by 2--5\% while hurting MASE by 22--25\% simply by pulling zero medians upward toward the mean.
+  \item \textbf{On TourismLarge (median vs.\ mean):} Even on smooth tourism series, bottom sums of medians underestimate the Total by 12--17\%. Switching to the mean reversed H1 (TSFM incoherence dropped from 12.5--14.9\% to 4.9--7.8\%, beating ETS at 9.5\%), collapsed MinT's apparent RMSSE gain for Chronos-2~IC from $-1.5\%$ to $-0.1\%$ and its MASE penalty from $+3.5\%$ to $+0.8\%$, and shifted Chronos-2~IC's robust crossed-bootstrap advantage over ETS from MASE ($-5.4\% \to -2.2\%$) to RMSSE ($-1.0\% \to -2.9\%$, $p_{\text{Holm}} < 0.001$).
+  \item \textbf{Truncated 0.1--0.9 quantile grids:} Integrating a flat-tailed 0.1--0.9 grid removes the bias for Chronos-2 (0.01--0.99, 21 quantiles) and TimesFM~3.0, but leaves a 12--16\% bottom-sum shortfall for TimesFM~2.5, Moirai~2.0, and Chronos-Bolt (Bottom-Up Total RMSSE still $+40\text{--}44\%$). Controlled truncation of Chronos-2's 21-quantile grid to 0.1--0.9 reproduces the exact same drop in bottom-sum/Total ratio ($93\% \to 86\%$, matching Chronos-Bolt). Applying exponential tail extrapolation \eqref{eq:tail} from cached quantiles cuts M5 Bottom-Up Total cost from $+40\text{--}44\%$ to $+5\text{--}19\%$ (3 windows; Moirai~2.0 reaches $+3\%$ over 6 windows) and reveals that part of those models' apparent MASE edge over ETS ($-8\text{--}9\% \to -3.5\text{--}6.3\%$) was residual downward bias.
+\end{enumerate}
+
+\paragraph{Diagnostic check.} Before reconciling any quantile-based forecaster, practitioners should check the \emph{bottom-sum-to-total ratio} $\sum_j \hat{b}_j / \hat{y}_{\text{Total}}$ (and $\sum_j \hat{b}_j$ against historical mean volume). A ratio markedly below 1 signals downward point-forecast bias (median output or missing right tail) that will distort incoherence, Bottom-Up, and MinT.
+
+\subsection{When Is Reconciliation Worth Applying?}
+Once base TSFM forecasts are properly centered on the mean, post-hoc reconciliation does not yield a statistically established accuracy gain for any TSFM on either dataset, whereas model choice drives much larger differences ($2\text{--}3\%$ on \textsc{TourismLarge}, $4\text{--}8\%$ WRMSSE on M5). Yet zero-shot TSFMs are never exactly coherent. The practical conclusion is clear: \emph{reconcile TSFMs to obtain coherence at near-zero accuracy cost, not in expectation of large accuracy gains.} On smooth hierarchies with adequate backtest residuals (\textsc{TourismLarge}), WLS-var, MinT, or even Bottom-Up (for in-context TSFMs) enforce coherence with $<1\%$ accuracy impact. On large intermittent hierarchies with scarce residuals (M5), WLS-struct or WLS-var provide safe coherence without covariance-estimation risk.
+
+\subsection{Reliability of Low-Rank MinT Under Scarce Residuals}
+\label{sec:disc_mint}
+On M5 ($n = 2{,}114$ series, $T_r = 28$ one-step residuals), low-rank MinT suffered severe blowups on 2 out of 60 model--window cells: Moirai~2.0 (Jan~4 window, overall RMSSE $0.711 \to 1.025$) and TimesFM~3.0 univariate (Feb~1 window, $0.778 \to 1.215$), increasing error by 40--50\% across all levels (Table~\ref{tab:mint_diag} in Appendix~\ref{app:mint}). Our diagnostic rules out extreme outliers (max standardized residual $5.3\sigma$, identical to non-failing control cells; dropping the worst step changes nothing, and clipping residuals can worsen the blowup) and rules out a single dominant singular direction (top singular vector accounts for 9\% vs.\ 9--11\% in controls). Setting $\lambda = 1$ (recovering WLS-var) eliminates both failures completely ($0.707$ and $0.770$). With $T_r = 28 \ll n = 2{,}114$, even strong shrinkage ($\lambda = 0.89\text{--}0.93$) leaves off-diagonal terms that can occasionally trigger large coherent shifts (284 units/day on Moirai~2.0's Total) with no observable warning sign in $\lambda$ or residual diagnostics. We therefore advise inspecting per-origin gains and retaining WLS-var or WLS-struct as a safeguard whenever $T_r \ll n$.
+
+\subsection{Pretraining Contamination vs.\ Short History}
+Public benchmarks such as Australian Tourism and M5 appear in or closely resemble the pretraining corpora of several TSFMs (Moirai~2.0 explicitly uses non-leaking GIFT-Eval splits, \citealp{liu2025moirai2}, whereas full corpus audits are unavailable for all checkpoints). In our initial median runs on \textsc{TourismLarge}, TSFM MASE gains over ETS vanished on 2014--2016, raising contamination or history-length questions. Under the final mean rule, Chronos-2~IC beats ETS in every year from 2005 to 2016 with only a mild dip in 2013--2014, weakening the recent-years leakage hypothesis while leaving short-history advantages for TSFMs over ETS (which suffers in 2005 with 84 months of data) plausible. We cannot rule out pretraining contamination without truly post-cutoff hierarchical datasets.
+
+\subsection{Practical Checklist for Evaluating TSFMs on Hierarchies}
+Drawing from the methodological traps encountered in this study, we recommend five safeguards for future hierarchical TSFM benchmarks: (1) verify what point functional each API returns and check $\sum_j \hat{b}_j / \hat{y}_{\text{Total}}$ before reconciliation; (2) apply any context preprocessing symmetrically to all models including statistical baselines; (3) cache full predictive quantile grids alongside one-step backtest quantiles; (4) size rolling origins for block temporal tests and use subtree/crossed resampling rather than i.i.d.\ cross-series tests; and (5) reproduce any published baseline metric under its exact aggregation formula before contrasting results.
+
+% ==============================================================================
+\section{Limitations}
+\label{sec:limitations}
+
+We explicitly acknowledge nine limitations of this work:
+\begin{enumerate}
+  \item \textbf{Two datasets only:} \textsc{TourismLarge} and an M5 subsample (2,114 of 42,840 series). While they span opposite regimes (smooth seasonal vs.\ sparse intermittent), additional hierarchies (Labour, Traffic, Wiki2, full M5) are needed to generalize.
+  \item \textbf{Point evaluation only:} Probabilistic metrics (CRPS, Energy Score, interval coverage) and probabilistic reconciliation (\textbf{H4}) are not evaluated, though full quantiles are already cached. ERM \citep{bentaieb2019erm} and AutoARIMA are also omitted.
+  \item \textbf{Potential pretraining contamination:} Corpus overlap with Tourism and M5 has not been audited checkpoint by checkpoint.
+  \item \textbf{Scarce residuals on M5:} Using $T_r = 28$ one-step residuals for $n = 2{,}114$ series caused 2/60 low-rank MinT failures; larger $T_r$ or a minimum $\lambda$ floor were not tested. On \textsc{TourismLarge}, ETS uses all fitted residuals whereas TSFMs use $T_r = 36$.
+  \item \textbf{Post-hoc tail rule selection:} The \texttt{mean\_tail} rule for 0.1--0.9 grids was chosen after inspecting M5 bottom-sum ratios (not test errors) and applied uniformly to \textsc{TourismLarge}, where it is unnecessary (costing 1--2\% MASE without RMSSE gain for those three models).
+  \item \textbf{Temporal statistical power:} 12 annual origins on \textsc{TourismLarge} and 6 windows on M5 limit temporal test power, especially on M5 where no squared-error gap is established across time.
+  \item \textbf{Small cluster counts:} Resampling 8 geographic and 5 purpose clusters (\textsc{TourismLarge}) or 14 geographic and 11 product clusters (M5) makes crossed bootstrap conservative; several effects hold under subtree resampling but not crossed resampling.
+  \item \textbf{Zero-shot and compact checkpoints:} We test zero-shot inference without covariates or fine-tuning, using compact variants for some models (\texttt{chronos-bolt-small} on Tourism, \texttt{moirai-2.0-R-small}).
+  \item \textbf{Unresolved 4.4\% Chronos-2 discrepancy:} Our inability to reproduce the 4.4\% in-context incoherence of \citet{ansari2026chronos2ext} (\S6.5) remains unexplained.
+\end{enumerate}
+
+% ==============================================================================
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+Do zero-shot Time Series Foundation Models still need hierarchical reconciliation? Our evaluation across seven TSFMs, six reconciliation methods, and two contrasting hierarchies provides a nuanced answer:
+\begin{itemize}
+  \item \textbf{For accuracy:} No established gain. Once point forecasts are properly extracted as unbiased means rather than default medians, post-hoc reconciliation does not significantly improve accuracy for any TSFM on \textsc{TourismLarge} or M5; base model selection matters far more than the reconciliation method.
+  \item \textbf{For coherence:} Yes. Neither univariate nor multivariate in-context TSFMs produce strictly coherent forecasts, and passing all series jointly yields only modest coherence improvements. Post-hoc reconciliation---specifically WLS-var or MinT when residuals are ample, WLS-struct when $T_r \ll n$, or Bottom-Up for well-calibrated in-context models---enforces exact coherence at negligible accuracy cost.
+  \item \textbf{For methodology:} Evaluating or reconciling TSFM medians is a major pitfall that reverses incoherence conclusions, collapses Bottom-Up, and fabricates MinT gains. Checking bottom-sum-to-total ratios and accounting for tail truncation and hierarchical dependence are essential for trustworthy conclusions.
+\end{itemize}
+
+Future work will leverage our cached quantile grids to evaluate probabilistic reconciliation (\textbf{H4}) using CRPS and Energy Score \citep{panagiotelis2023probabilistic}, expand to post-cutoff hierarchies to resolve contamination, investigate robust shrinkage floors and ERM for large zero-shot hierarchies, and test whether lightweight fine-tuning or explicit coherence constraints inside in-context attention layers can close the remaining gap.
+
+% ==============================================================================
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ==============================================================================
+\appendix
+\section{Per-Level MinT Impact on TourismLarge}
+\label{app:levels}
+
+Table~\ref{tab:app_levels} reports the per-level RMSSE change from MinT-shrink under the final mean rule, illustrating why \textbf{H3} is rejected: MinT degrades the two top levels, leaves the bottom level flat, and achieves its modest gains at intermediate levels.
+
+\begin{table}[ht]
+\centering
+\caption{Per-level MinT-shrink RMSSE change (\%) on \textsc{TourismLarge} (12 origins, final mean rule).}
+\label{tab:app_levels}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+Hierarchy Level & Series & AutoETS & Chronos-2 IC & TimesFM 3.0 IC & TimesFM 2.5 \\
+\midrule
+Country & 1 & $+2.2$ & $+2.7$ & $+0.9$ & $+4.2$ \\
+Country / State & 7 & $-0.8$ & $-0.2$ & $-0.8$ & $+0.4$ \\
+Country / State / Zone & 27 & $-1.9$ & $-0.7$ & $-1.1$ & $-2.1$ \\
+Country / State / Zone / Region & 76 & $-2.8$ & $-0.7$ & $-0.8$ & $-2.1$ \\
+Country / Purpose & 4 & $+1.6$ & $+2.4$ & $+3.2$ & $+4.8$ \\
+Country / State / Purpose & 28 & $-3.0$ & $-0.9$ & $-0.6$ & $-0.6$ \\
+Country / State / Zone / Purpose & 108 & $-1.8$ & $-0.3$ & $-0.3$ & $-0.8$ \\
+Country / State / Zone / Region / Purpose (bottom) & 304 & $-0.2$ & $+0.2$ & $+0.1$ & $-0.6$ \\
+\midrule
+\textbf{Overall} & \textbf{555} & $\mathbf{-1.1}$ & $\mathbf{-0.1}$ & $\mathbf{-0.2}$ & $\mathbf{-0.8}$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\section{Chronos-2 In-Context Group-Size and Outlier Ablation}
+\label{app:groups}
+
+Table~\ref{tab:app_groups} summarizes the seven grouping schemes tested for Chronos-2 on \textsc{TourismLarge} (12 origins, median run, cleaned context) alongside sensitivity to the uncleaned December~2013 spike (2014 MASE degradation).
+
+\begin{table}[ht]
+\centering
+\caption{Chronos-2 grouping ablation on \textsc{TourismLarge} (12 origins, median run). Spike sensitivity reports 2014 MASE increase without context cleaning.}
+\label{tab:app_groups}
+\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+Grouping & Groups & Size & MASE & RMSSE & RMSSE+MinT & Incoh. & 2014 Spike \\
+\midrule
+Univariate & 555 & 1 & 0.730 & 0.704 & 0.693 & 14.1\% & $+6.9\%$ \\
+By Zone & 28 & 10--45 & 0.728 & 0.704 & 0.692 & 14.9\% & $+13.8\%$ \\
+Random ($\le 32$) & 18 & 30--31 & 0.726 & 0.702 & 0.690 & 15.2\% & $+14.8\%$ \\
+By State & 8 & 5--135 & 0.725 & 0.701 & 0.690 & 14.9\% & $+12.3\%$ \\
+By Purpose & 5 & 111 & 0.724 & 0.700 & 0.689 & 15.0\% & $+15.9\%$ \\
+Random ($\le 128$) & 5 & 111 & 0.724 & 0.700 & 0.689 & 15.0\% & $+15.8\%$ \\
+Full Hierarchy & 1 & 555 & \textbf{0.723} & \textbf{0.699} & \textbf{0.689} & 14.9\% & $+14.1\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Low-Rank MinT Failure Diagnostic on M5}
+\label{app:mint}
+
+Table~\ref{tab:mint_diag} compares the two failing M5 cells against two non-failing controls on overall RMSSE (under \texttt{mean\_tail}). Setting $\lambda = 1$ (WLS-var) eliminates both failures completely.
+
+\begin{table}[ht]
+\centering
+\caption{Diagnostic of the two low-rank MinT failures on M5 ($n=2{,}114$, $T_r=28$) vs.\ two controls (overall RMSSE).}
+\label{tab:mint_diag}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Cell & $\lambda$ & Max $|z|$ & Base & WLS-var & MinT & Drop worst step & MinT ($\lambda=1$) \\
+\midrule
+Moirai 2.0 (Jan 4) & 0.89 & 5.3 & 0.711 & 0.707 & \textbf{1.025} & 1.031 & 0.707 \\
+TimesFM 3.0 U (Feb 1) & 0.93 & 5.3 & 0.778 & 0.770 & \textbf{1.215} & 1.213 & 0.770 \\
+Chronos-2 IC (Jan 4, ctrl) & 0.88 & 5.3 & 0.712 & 0.710 & 0.717 & 0.717 & 0.710 \\
+AutoETS (Feb 1, ctrl) & 0.86 & 5.3 & 0.780 & 0.779 & 0.786 & 0.787 & 0.779 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\end{document}
