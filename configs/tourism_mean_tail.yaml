@@ -67,6 +67,10 @@ significance:
     - [chronos2_in_context_clip_mean/mint_shrink, chronos2_in_context_clip_mean/none]
     - [timesfm3_in_context_clip_mean/mint_shrink, timesfm3_in_context_clip_mean/none]
     - [timesfm25_clip_mean/mint_shrink, timesfm25_clip_mean/none]
+    - [moirai2_small_clip_mean/mint_shrink, moirai2_small_clip_mean/none]
+    - [chronos2_univariate_clip_mean/mint_shrink, chronos2_univariate_clip_mean/none]
+    - [timesfm3_univariate_clip_mean/mint_shrink, timesfm3_univariate_clip_mean/none]
+    - [chronos_bolt_small_clip_mean/mint_shrink, chronos_bolt_small_clip_mean/none]
     - [ets_clip/mint_shrink, ets_clip/none]
     - [chronos2_in_context_clip_mean/bu, chronos2_in_context_clip_mean/none]
     - [chronos2_in_context_clip_mean/td_fcst_prop, chronos2_in_context_clip_mean/mint_shrink]
@@ -102,6 +106,9 @@ dependence:
     - [timesfm3_in_context_clip_mean/mint_shrink, timesfm3_in_context_clip_mean/none]
     - [timesfm25_clip_mean/mint_shrink, timesfm25_clip_mean/none]
     - [moirai2_small_clip_mean/mint_shrink, moirai2_small_clip_mean/none]
+    - [chronos2_univariate_clip_mean/mint_shrink, chronos2_univariate_clip_mean/none]
+    - [timesfm3_univariate_clip_mean/mint_shrink, timesfm3_univariate_clip_mean/none]
+    - [chronos_bolt_small_clip_mean/mint_shrink, chronos_bolt_small_clip_mean/none]
     - [timesfm3_in_context_clip_mean/none, chronos2_in_context_clip_mean/none]
   mcb:
     models: [ets_clip, chronos2_in_context_clip_mean, timesfm3_in_context_clip_mean,
