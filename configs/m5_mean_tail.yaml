@@ -1,17 +1,24 @@
-# M5, moyenne corrigée de la queue (27/11) : configs/m5_mean.yaml relu depuis le cache, sans
-# relancer aucun modèle. La prévision ponctuelle des TSFM est recalculée depuis leurs quantiles
-# en cache avec point_from_quantiles(..., "mean_tail") : queues exponentielles au-delà du
-# premier et du dernier quantile au lieu de queues plates. Sur une grille 0,1-0,9 (TimesFM 2.5
-# et 3, Moirai 2, Chronos-Bolt), la queue plate oubliait la masse au-delà de q0,9 et la somme
-# du bas restait 12-16 % sous le Total (rapport, section 1 decies). Les résidus de backtest
-# sont décalés de la même façon (experiment.repoint). ETS, Croston et le naïf ne changent pas.
+# M5, règle finale de prévision ponctuelle : configs/m5_mean.yaml relu depuis le cache, sans
+# relancer aucun modèle. Même règle que configs/tourism_mean_tail.yaml :
+#   - mean_tail (queues exponentielles au-delà du premier et du dernier quantile) pour
+#     TimesFM 2.5, Moirai 2 et Chronos-Bolt : avec une queue plate, leur grille 0,1-0,9 laissait
+#     la somme du bas 12-16 % sous le Total (rapport, section 1 decies) ;
+#   - mean (inchangé) pour Chronos-2 (grille 0,01-0,99) et TimesFM 3 (mean_tail lui nuit).
+# Les résidus de backtest sont décalés de la même façon (experiment.repoint). ETS, Croston et le
+# naïf ne changent pas.
+#
+# Corrigé le 25/12 : sans la liste `models`, mean_tail s'appliquait à tous les TSFM. Les CSV
+# versionnés de m5_mean_tail/ et dependence/m5/ viennent de cette ancienne version et sont à
+# refaire.
 #
 # Même cache que m5_mean (mêmes noms de fichiers) : quelques minutes sur CPU.
 #   python scripts/run_experiment.py    --config configs/m5_mean_tail.yaml
 #   python scripts/significance_tests.py --config configs/m5_mean_tail.yaml
+#   python scripts/dependence_tests.py   --config configs/m5_mean_tail.yaml
 point_override:
   from: mean
   to: mean_tail
+  models: [timesfm25_mean, moirai2_small_mean, chronos_bolt_base_mean]
 dataset: M5
 dataset_kwargs:
   items_per_dept: 20
@@ -81,8 +88,13 @@ significance:
     - [chronos2_in_context_grouped_mean/none, chronos2_univariate_mean/none]
     - [timesfm3_in_context_grouped_mean/none, timesfm3_univariate_mean/none]
     # MinT et Bottom-Up apportent-ils encore un gain ?
+    - [chronos2_in_context_grouped_mean/mint_shrink, chronos2_in_context_grouped_mean/none]
     - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
     - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
+    - [moirai2_small_mean/mint_shrink, moirai2_small_mean/none]
+    - [chronos2_univariate_mean/mint_shrink, chronos2_univariate_mean/none]
+    - [timesfm3_univariate_mean/mint_shrink, timesfm3_univariate_mean/none]
+    - [chronos_bolt_base_mean/mint_shrink, chronos_bolt_base_mean/none]
     - [ets/mint_shrink, ets/none]
     - [chronos2_in_context_grouped_mean/bu, chronos2_in_context_grouped_mean/none]
     - [chronos2_in_context_grouped_mean/td_fcst_prop, chronos2_in_context_grouped_mean/mint_shrink]
@@ -106,9 +118,13 @@ dependence:
     - [timesfm25_mean/none, ets/none]
     - [moirai2_small_mean/none, ets/none]
     - [ets/mint_shrink, ets/none]
+    - [chronos2_in_context_grouped_mean/mint_shrink, chronos2_in_context_grouped_mean/none]
     - [timesfm3_in_context_grouped_mean/mint_shrink, timesfm3_in_context_grouped_mean/none]
     - [timesfm25_mean/mint_shrink, timesfm25_mean/none]
     - [moirai2_small_mean/mint_shrink, moirai2_small_mean/none]
+    - [chronos2_univariate_mean/mint_shrink, chronos2_univariate_mean/none]
+    - [timesfm3_univariate_mean/mint_shrink, timesfm3_univariate_mean/none]
+    - [chronos_bolt_base_mean/mint_shrink, chronos_bolt_base_mean/none]
     - [ets/wls_struct, ets/none]
     - [chronos2_in_context_grouped_mean/wls_struct, chronos2_in_context_grouped_mean/none]
     - [timesfm3_in_context_grouped_mean/wls_struct, timesfm3_in_context_grouped_mean/none]
